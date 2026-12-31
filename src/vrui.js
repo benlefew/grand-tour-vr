@@ -93,9 +93,9 @@ export function createVRUI(app, deck) {
   function drawMap() {
     map.draw((g, p) => {
       glass(g, p, 44);
-      text(g, app.asked ?? 'Where to next?', 64, 98, fitFont(g, app.asked ?? 'Where to next?', 62, 1400, 500)); text(g, `${progress.rank}, ${progress.found} of ${progress.total} discoveries`, p.w - 176, 96, font(36), SOFT, 'right');
+      text(g, app.asked ?? 'Where to next?', 64, 98, fitFont(g, app.asked ?? 'Where to next?', 62, 1400, 500)); text(g, `${progress.rank}, ${progress.found} of ${progress.total} discoveries`, p.w - 336, 96, font(36), SOFT, 'right');
       box(g, p.w - 140, 40, 84, 84, 42, 'rgba(244,241,234,.08)', FAINT); g.strokeStyle = INK; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(p.w - 112, 68); g.lineTo(p.w - 84, 96); g.moveTo(p.w - 84, 68); g.lineTo(p.w - 112, 96); g.stroke();
-      p.region(p.w - 140, 40, 84, 84, () => app.toggleMap(false), 'Close');
+      p.region(p.w - 140, 40, 84, 84, () => app.toggleMap(false), 'Close'); box(g, p.w - 304, 40, 144, 84, 42, 'rgba(244,241,234,.08)', FAINT); text(g, 'Exit', p.w - 232, 95, font(38, 500), INK, 'center'); p.region(p.w - 304, 40, 144, 84, () => app.leave(), 'Exit');
       const rows = [[['planets', 0]], [['neighbors', 0], ['stars', 4]], [['holes', 0], ['deep', 4]]], tw = 294, gap = 16, th = 214;
       rows.forEach((row, r) => { const y = 146 + r * 402; for (const [id, col] of row) {
         const x0 = 64 + col * (tw + gap); text(g, GROUPS.find((q) => q.id === id).title, x0, y + 38, font(34), SOFT);

@@ -33,6 +33,7 @@ h1,h2,h3,p,dl{margin:0;font-weight:500}
 .has-vr .big.ghost:hover{background:#fff}
 #vr,#b-vr{display:none}.has-vr #vr,.has-vr #b-vr{display:inline-flex;align-items:center}
 .has-vr #novr{display:none}
+.quiet{background:rgba(17,18,21,.6);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}#map header .row{align-items:center;flex-wrap:nowrap}.pill{min-height:48px;padding:0 20px;border-radius:24px;font-weight:500;font-size:18px;box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}.pill:hover{background:rgba(244,241,234,.14)}
 #send{display:none;align-items:center;text-decoration:none;background:rgba(17,18,21,.6);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}.no-vr #send{display:inline-flex}#send:hover{background:#fff;color:#111215}
 .playing #start{display:none}
 body:not(.playing) #hud,.clean #hud{display:none}
@@ -157,7 +158,7 @@ nav [aria-pressed=false]{color:rgba(244,241,234,.42)}
 </div>
 
 <div id="map" hidden role="dialog" aria-label="Star map">
-  <header><h2>Where to next?</h2><button id="b-close" class="round" type="button" aria-label="Close the star map"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
+  <header><h2>Where to next?</h2><div class="row"><button id="b-exit" class="pill" type="button">Exit</button><button id="b-close" class="round" type="button" aria-label="Close the star map"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div></header>
   <div id="groups"></div>
   <footer>
     <p>Maps from NASA, JAXA and USGS Astrogeology. Jupiter: NASA, ESA, A. Simon (GSFC), M.H. Wong (UC Berkeley). Crab Nebula: NASA, ESA, Allison Loll/Jeff Hester (ASU), Davide De Martin (ESA/Hubble). Pillars of Creation: NASA, ESA/Hubble, Hubble Heritage Team. Uranus, Neptune and Saturn's rings after Solar System Scope. Saturn after Oleg Pluton. These are used under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> and have been changed. Milky Way: NASA/JPL-Caltech/R. Hurt (SSC/Caltech). Sky: ESA/Gaia/DPAC, <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/" target="_blank" rel="noopener">CC BY-SA 3.0 IGO</a>, acknowledgement A. Moitinho, changed. The voice is synthetic (Kokoro).</p>

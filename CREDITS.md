@@ -27,4 +27,5 @@ Exoplanets, star surfaces, Venus's clouds, Titan, the ship, the souvenirs, the s
 
 - [three.js](https://threejs.org), MIT License (`vendor/three/LICENSE`)
 - Narration spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a synthetic voice, Apache License 2.0
+- The music was written for this game and is played live by its own code (`src/music.js`)
 - [Jost](https://github.com/indestructible-type/Jost) typeface, SIL Open Font License 1.1 (`assets/fonts/OFL.txt`)

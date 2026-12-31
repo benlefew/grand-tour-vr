@@ -27,7 +27,7 @@ export function createFlat(app, canvas, markers) {
   }
   const bind = (id, f) => { $(id).onclick = () => { fx.press(); f(); }; };
   bind('b-map', () => app.toggleMap()); bind('b-land', () => app.land()); bind('b-throw', () => app.throwOne()); bind('b-ship', () => app.board()); bind('b-sizes', () => app.sizes()); if (ROOM.locked) { $('b-sizes').classList.add('shut'); $('b-sizes').firstElementChild.replaceWith(padlock()); } bind('b-close', () => app.toggleMap(false)); bind('b-prev', () => app.step(-1)); bind('b-next', () => app.step(1)); bind('b-play', () => app.playPause());
-  bind('b-cc', () => app.toggleCaptions()); bind('b-music', () => app.toggleMusic()); bind('b-facts', () => { document.body.classList.toggle('facts-open'); });
+  bind('b-cc', () => app.toggleCaptions()); bind('b-music', () => app.toggleMusic()); bind('b-exit', () => app.leave()); bind('b-facts', () => { document.body.classList.toggle('facts-open'); });
 
   let shownDest = null;
   function refresh() {
@@ -85,7 +85,7 @@ export function createFlat(app, canvas, markers) {
   const held = new Set();
   addEventListener('keydown', (e) => {
     if (!app.started || app.inXR || e.metaKey || e.ctrlKey) return; const k = e.key.toLowerCase(); if (!card.hidden) { if (k === 'escape') shutCard(); return; }
-    if (k.startsWith('arrow')) { held.add(k); e.preventDefault(); } else if (k === 'm') app.toggleMap(); else if (k === 'escape') app.toggleMap(false); else if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); app.playPause(); } else if (k === 'n') app.step(1); else if (k === 'p') app.step(-1); else if (k === 'c') app.toggleCaptions(); else if (k === 'l') app.land(); else if (k === 't') app.throwOne(); else if (k === 's') app.board();
+    if (k.startsWith('arrow')) { held.add(k); e.preventDefault(); } else if (k === 'm') app.toggleMap(); else if (k === 'escape') app.toggleMap(); else if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); app.playPause(); } else if (k === 'n') app.step(1); else if (k === 'p') app.step(-1); else if (k === 'c') app.toggleCaptions(); else if (k === 'l') app.land(); else if (k === 't') app.throwOne(); else if (k === 's') app.board();
   });
   addEventListener('keyup', (e) => held.delete(e.key.toLowerCase())); addEventListener('blur', () => held.clear());
 

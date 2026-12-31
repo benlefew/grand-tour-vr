@@ -18,6 +18,7 @@ import { progress } from './progress.js';
 import * as audio from './audio.js';
 import { BUILD } from './scenes/index.js';
 import { gameAddress, questLink } from './share.js';
+import { desktop, fitWindow } from './desktop.js';
 
 const SKY = { crab: 0.5, pillars: 0.6, milkyway: 0.0 };          // how much of our own night sky to show; elsewhere 1
 const $ = (id) => document.getElementById(id);
@@ -29,7 +30,7 @@ const clamp = THREE.MathUtils.clamp;
 // ── renderer ─────────────────────────────────────────────────────────────
 const canvas = $('view');
 let renderer;
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch (e) { fail('This browser cannot draw 3D graphics (WebGL 2 is off or missing).', e); throw e; }
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch (e) { fail(desktop ? 'This computer cannot draw the 3D graphics. Updating its graphics driver may help.' : 'This browser cannot draw 3D graphics (WebGL 2 is off or missing).', e); throw e; }
 renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor'); renderer.info.autoReset = true;
 const headset = /OculusBrowser|Quest/i.test(navigator.userAgent), phone = !headset && matchMedia('(pointer: coarse)').matches;
 const quality = options.get('quality') ?? (phone || renderer.capabilities.maxTextureSize < 8192 ? 'low' : 'high');
@@ -42,13 +43,13 @@ const deck = createDeck(), jump = createJump(), markers = createMarkers(); scene
 const head = new THREE.Vector3(0, 1.6, 0), fwd = new THREE.Vector3();
 
 // ── state and actions shared by the headset and the page ─────────────────
-let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, compared = false, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, wantNext = null, hintTime = 0;
+let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, compared = false, sharp = 1, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, wantNext = null, hintTime = 0;
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 const inside = (d) => d === SHIP || d === ROOM;
 const pitchNode = () => (built.ownSky ? built.spin : built.group);
 
 const app = {
-  camera, markers, renderer, dest: null, busy: true, started: false, inXR: false, mapOpen: false, line: null, hint: null, active: null, scanning: false, asked: null,
+  camera, markers, renderer, dest: null, busy: true, started: false, inXR: false, mapOpen: false, line: null, hint: null, active: null, scanning: false, asked: null, leaving: false,
   get built() { return built; },
   get panels() { return ui.panels; },
   /** The destination this place belongs to: Mars, whether in orbit or on the ground. Null aboard the ship. */
@@ -88,6 +89,8 @@ const app = {
   refresh() { if (app.hint && app.dest?.pairs) app.hint = built.hint(app.inXR); refresh(); },
   toggleMap(on = !app.mapOpen) { app.asked = null; app.mapOpen = on && !app.busy; refresh(); },
   toggleCaptions() { progress.captions = !progress.captions; refresh(); },
+  /** Out of the game: close its window, or in a browser go back to the first page. In a headset, VR has to end first. */
+  leave() { if (desktop) { desktop.quit(); return; } if (app.inXR) { app.leaving = true; renderer.xr.getSession()?.end().catch(() => {}); return; } app.leaving = false; app.quiet(); app.mapOpen = false; app.started = false; document.body.classList.remove('playing'); audio.sleep(); if (app.dest !== SHIP) travel(SHIP); refresh(); $('explore').focus(); },
   toggleMusic() { audio.setMusic(!progress.music); refresh(); },
   playPause() { if (app.busy) return; if (!audio.togglePause()) narrate(app.active ?? null, 0, true); refresh(); },
   scan(id) {
@@ -252,26 +255,26 @@ async function enterVR() {
   } catch (e) { fail(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'VR was blocked. Allow it when the browser asks, and open this page directly rather than inside another page.' : 'VR did not start. Check that the headset is awake, then try again.', e); }
 }
 function leaveVR() {
-  app.inXR = false; deck.group.visible = ui.group.visible = false; xr.reset(); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); setEyes(1.6); resize(); if (built) distTo = built.distance * fit(); shownKey(); refresh();
+  app.inXR = false; deck.group.visible = ui.group.visible = false; xr.reset(); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); setEyes(1.6); resize(); if (built) distTo = built.distance * fit(); shownKey(); refresh(); if (app.leaving) app.leave();
 }
 function shownKey() { sky.setPixelScale(Math.min(2, devicePixelRatio)); }
 $('vr').onclick = $('b-vr').onclick = enterVR;
 // Browsers usually block VR for a page that sits inside another page, such as a preview.
-const framed = window.self !== window.top, address = gameAddress(location.href, framed); if (address) $('send').href = questLink(address); else $('send').remove();
-if (framed || !address) $('novr').textContent = `${framed ? 'This is the on-screen preview. ' : ''}${address ? 'To play in VR, send the game to your Quest.' : framed ? 'VR does not start inside it.' : 'To play in VR, open this page in the headset\u2019s browser.'} Sound on: the tour is narrated.`;
+const framed = window.self !== window.top, address = gameAddress(location.href, framed); if (desktop) fitWindow(); else if (address) $('send').href = questLink(address); else $('send').remove();
+if (!desktop && (framed || !address)) $('novr').textContent = `${framed ? 'This is the on-screen preview. ' : ''}${address ? 'To play in VR, send the game to your Quest.' : framed ? 'VR does not start inside it.' : 'To play in VR, open this page in the headset\u2019s browser.'} Sound on: the tour is narrated.`;
 // Offer to send the game to a headset only where this browser cannot start VR itself.
 const vrHere = (ok) => { document.body.classList.toggle('has-vr', ok); document.body.classList.toggle('no-vr', !ok); };
 if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(vrHere, () => vrHere(false)); else vrHere(false);
 
 function resize() {
   if (renderer.xr.isPresenting) return; const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, options.has('dpr') ? +options.get('dpr') : phone ? 1.5 : 2)); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = lensAngle(); camera.updateProjectionMatrix(); sky?.setPixelScale(renderer.getPixelRatio()); if (built && !app.busy && !built.fixed) distTo = clamp(distTo, built.near, built.far * fit());
+  renderer.setPixelRatio(options.has('dpr') ? Math.min(devicePixelRatio, +options.get('dpr')) : Math.min(devicePixelRatio, phone ? 1.5 : 2) * sharp); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = lensAngle(); camera.updateProjectionMatrix(); sky?.setPixelScale(renderer.getPixelRatio()); if (built && !app.busy && !built.fixed) distTo = clamp(distTo, built.near, built.far * fit());
 }
 /** Field of view, top to bottom. Aboard the ship it has to be wide enough for the whole map. */
 function lensAngle() { if (built?.gaze) return clamp(50 * lens, 20, 104); const a = camera.aspect, across = (half) => 2 * THREE.MathUtils.radToDeg(Math.atan(half / a)), base = app.aboard ? (a < 0.8 ? clamp(across(0.40), 58, 82) : Math.max(50, across(0.67))) : built?.wide && a >= 1 ? 58 : a >= 1 ? 50 : 58; return base * (built?.fixed ? lens : 1); }
 addEventListener('resize', resize);
 // Out of graphics memory? Come back to the same place with half-size pictures.
-canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (quality === 'low') return fail('The graphics chip ran out of memory. Close other tabs, then reload the page.'); options.set('quality', 'low'); options.set('to', app.dest?.id ?? 'ship'); location.search = options.toString(); });
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (quality === 'low') return fail(`The graphics chip ran out of memory. ${desktop ? 'Close other programs, then start the game again.' : 'Close other tabs, then reload the page.'}`); options.set('quality', 'low'); options.set('to', app.dest?.id ?? 'ship'); location.search = options.toString(); });
 
 // ── adaptive resolution ──────────────────────────────────────────────────
 // If a scene is too heavy, draw a slightly smaller picture instead of dropping frames.
@@ -281,12 +284,27 @@ function adapt(dt, xrFrame, now) {
   const pose = xrFrame.getViewerPose?.(renderer.xr.getReferenceSpace()); pose?.views.forEach((v) => v.requestViewportScale?.(viewScale));
 }
 
+/**
+ * The same on a screen, where the whole picture is drawn with fewer pixels. Each place
+ * remembers what it needs, and the next one starts a step sharper than the last. If two
+ * steps do not help, the pixels were not the trouble, and the picture is sharp again.
+ */
+let pace = 0, watched = 0, sharpAt = null, before = null; const sharpness = {}, settled = {};
+function steady(raw) {
+  if (app.busy || !app.started || document.hidden || options.has('dpr')) { watched = 0; return; }
+  const id = app.dest.id, set = (to) => { watched = 0; if (to !== sharp) { sharp = to; resize(); } };
+  if (sharpAt !== id) { sharpAt = id; before = null; return set(sharpness[id] ?? Math.min(1, sharp / 0.8)); }
+  if (settled[id] || raw > 0.25) return; watched += raw; if (watched < 0.6) { pace = raw; return; } pace += (raw - pace) * Math.min(1, raw * 1.5); if (watched < 3) return;
+  if (before?.steps === 2) { if (pace > before.pace * 0.9) { settled[id] = true; return set(sharpness[id] = before.sharp); } before = null; }
+  if (pace > 1 / 40 && sharp > 0.5) { before ??= { pace, sharp, steps: 0 }; before.steps++; set(sharpness[id] = Math.max(0.5, sharp * 0.8)); } else watched = 0.6;
+}
+
 // ── main loop ────────────────────────────────────────────────────────────
 let last = 0, aside = 1;
 function tick(ms, xrFrame) {
   const now = ms / 1000, raw = Math.min(0.5, now - last), dt = Math.min(0.05, Math.max(0.0001, raw)); last = now; shared.time.value += dt;
   if (app.inXR) { if (app.freshXR && --app.freshXR === 0) recenter(true); if (xrFrame) adapt(raw, xrFrame, now); }
-  else { flat.update(dt); if (built?.gaze && !app.busy && dragging <= 0) { const [yaw, pitch, wide] = built.gaze(); lookTo = [yaw, pitch]; lensTo = wide; } // some scenes guide the view, until you drag
+  else { steady(raw); flat.update(dt); if (built?.gaze && !app.busy && dragging <= 0) { const [yaw, pitch, wide] = built.gaze(); lookTo = [yaw, pitch]; lensTo = wide; } // some scenes guide the view, until you drag
     if (lookTo) { const k = Math.min(1, dt * 2.2); lookYaw += (lookTo[0] - lookYaw) * k; lookPitch += (lookTo[1] - lookPitch) * k; } camera.position.set(0, 1.6, app.aboard && built?.holo ? (camera.aspect < 0.8 ? 0.35 : 0.25) : 0);
     if (Math.abs(lensTo - lens) > 1e-3) { lens += (lensTo - lens) * Math.min(1, dt * 8); camera.fov = lensAngle(); camera.updateProjectionMatrix(); }
     // Before the tour starts, slide the view aside to leave room for the title.

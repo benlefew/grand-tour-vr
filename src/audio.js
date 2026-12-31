@@ -1,8 +1,9 @@
-// Voiceover playback with captions, plus sound made on the fly: ambient pads,
+// Voiceover playback with captions, plus sound made on the fly: the music (music.js), wind,
 // interface clicks and the jump. Nothing here needs an audio file but the voice.
 import { progress } from './progress.js';
+import { createPlayer } from './music.js';
 
-let ctx, master, voiceBus, padBus, fxBus, captions = {}, pad = null, current = null, token = 0;
+let ctx, master, voiceBus, padBus, fxBus, music, captions = {}, pad = null, current = null, token = 0, nap = 0;
 const cache = new Map();
 
 export async function loadCaptions() { captions = await (await fetch('assets/audio/captions.json')).json(); }
@@ -12,10 +13,12 @@ export function unlock() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     const limiter = ctx.createDynamicsCompressor(); limiter.connect(ctx.destination);
-    master = gain(1, limiter); voiceBus = gain(1, master); padBus = gain(progress.music ? 0.5 : 0, master); fxBus = gain(0.5, master);
+    master = gain(1, limiter); voiceBus = gain(1, master); padBus = gain(progress.music ? 0.5 : 0, master); fxBus = gain(0.5, master); music = createPlayer(ctx, padBus);
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  clearTimeout(nap); ramp(master.gain, 1, 0.1); if (ctx.state === 'suspended') ctx.resume();
 }
+/** Fade out and stop, until the next `unlock`. */
+export function sleep() { if (!ctx) return; ramp(master.gain, 0, 0.15); clearTimeout(nap); nap = setTimeout(() => ctx.suspend(), 5000); }
 function gain(v, to) { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; }
 const ramp = (p, v, t) => { p.cancelScheduledValues(ctx.currentTime); p.setTargetAtTime(v, ctx.currentTime, t); };
 
@@ -87,22 +90,15 @@ export function tickVoice() {
 
 export function setMusic(on) { progress.music = on; if (ctx) ramp(padBus.gain, on ? (current ? 0.2 : 0.5) : 0, 0.3); }
 
+/** Which piece is playing. The tests ask. */
+export const musicKind = () => music?.kind ?? null;
+
 // ── ambience ─────────────────────────────────────────────────────────────
-const CHORDS = { // Hz; low, open intervals so the voice has room above them
-  planets: [55, 82.4, 110, 164.8, 246.9], neighbors: [49, 73.4, 110, 146.8, 220], stars: [41.2, 82.4, 123.5, 185, 246.9],
-  holes: [32.7, 49, 65.4, 77.8, 98], deep: [58.3, 87.3, 130.8, 174.6, 261.6], ship: [55, 82.4, 123.5, 164.8, 220],
-};
 /** `air` is the sound of a place with weather, or of the ship: [loudness, pitch, swells per second]. */
 export function ambience(group, pulse = 0, air = null) {
   if (!ctx) return;
   if (pad) { const old = pad; ramp(old.out.gain, 0, 0.7); if (old.air) ramp(old.air.gain, 0, 0.5); setTimeout(() => old.nodes.forEach((n) => { try { n.stop(); } catch { /* done */ } }), 4000); }
-  const out = gain(0, padBus), nodes = [], filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass'; filter.frequency.value = group === 'holes' ? 260 : 620; filter.connect(out);
-  CHORDS[group].forEach((f, i) => [-1, 1].forEach((side) => {
-    const o = ctx.createOscillator(), g = gain(0, filter), l = ctx.createOscillator(), d = gain(0.022, g.gain), p = ctx.createStereoPanner();
-    o.type = i < 2 ? 'sine' : 'triangle'; o.frequency.value = f; o.detune.value = side * (4 + i * 1.7); g.gain.value = 0.05 / (1 + i * 0.35);
-    p.pan.value = side * 0.6; o.connect(p); p.connect(g); l.frequency.value = 0.03 + i * 0.017 + (side > 0 ? 0.011 : 0); l.connect(d); o.start(); l.start(); nodes.push(o, l);
-  }));
+  const out = gain(0, padBus), nodes = []; music.change(group);
   const wind = ctx.createBufferSource(), wf = ctx.createBiquadFilter(), wg = gain(group === 'holes' ? 0.05 : 0.018, out);
   wind.buffer = noiseBuffer(); wind.loop = true; wf.type = 'bandpass'; wf.frequency.value = group === 'holes' ? 110 : 340; wf.Q.value = 0.6; wind.connect(wf); wf.connect(wg); wind.start(); nodes.push(wind);
   if (pulse) { // the pulsar's true rate, as one tick per turn
