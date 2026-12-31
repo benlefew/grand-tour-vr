@@ -6,7 +6,7 @@ const KEY = 'grand-tour-progress-v1';
 const RANKS = [[0, 'Passenger'], [4, 'Stargazer'], [12, 'Navigator'], [24, 'Explorer'], [40, 'Pathfinder'], ...(DEMO ? [] : [[TOTAL_SCANS, 'Grand Tourist']])]; // the demo cannot earn the last one
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } }
-const data = { scans: {}, visited: {}, landed: {}, shelf: {}, captions: true, music: true, ...load() };
+const data = { scans: {}, visited: {}, landed: {}, shelf: {}, pairs: {}, captions: true, music: true, ...load() };
 function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* private browsing: play on without saving */ } }
 
 export const progress = {
@@ -24,6 +24,10 @@ export const progress = {
   next(d) { return d.trips.find((t) => !data.landed[t.key]) ?? d.trips[0]; },
   /** Souvenirs brought back since you were last aboard. Asking puts them on the shelf. */
   unpack() { const fresh = ALL_TRIPS.filter((t) => data.landed[t.key] && !data.shelf[t.key]); for (const t of fresh) data.shelf[t.key] = 1; if (fresh.length) save(); return fresh; },
+  /** Pairs of worlds compared in the size room. */
+  compared: (p) => !!data.pairs[p.id],
+  get pairs() { return Object.keys(data.pairs).length; },
+  compare(p) { data.pairs[p.id] = 1; save(); },
   /** Records a scan. Returns the new rank if this one earned a promotion. */
   scan(d, s) { const before = this.rank; data.scans[`${d.id}-${s.id}`] = 1; save(); return this.rank !== before ? this.rank : null; },
   get rank() { const f = this.found; return RANKS.filter(([n]) => f >= n).pop()[1]; },

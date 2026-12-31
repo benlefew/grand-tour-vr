@@ -1,9 +1,11 @@
 // Our Grand Universe: teleport around the universe in a Quest 3 (or any browser).
 //
-// There are three kinds of place: the ship, where the tour starts; a glass deck
-// in orbit near each destination; and, for some of those, a landing.
+// There are three kinds of place: the ship, where the tour starts, with the size
+// room next door; a glass deck in orbit near each destination; and, for some of
+// those, a landing.
 import { THREE, shared, initGL, loadTexture, disposeTree } from './gl.js';
 import { DESTINATIONS, PLACES, SHIP, BY_ID, TOTAL_LANDINGS } from './destinations.js';
+import { ROOM } from './sizes.js';
 import { DEMO, BEYOND } from './edition.js';
 import { createSky } from './sky.js';
 import { createDeck } from './deck.js';
@@ -40,8 +42,9 @@ const deck = createDeck(), jump = createJump(), markers = createMarkers(); scene
 const head = new THREE.Vector3(0, 1.6, 0), fwd = new THREE.Vector3();
 
 // ── state and actions shared by the headset and the page ─────────────────
-let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, wantNext = null, hintTime = 0;
+let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, compared = false, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, wantNext = null, hintTime = 0;
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
+const inside = (d) => d === SHIP || d === ROOM;
 const pitchNode = () => (built.ownSky ? built.spin : built.group);
 
 const app = {
@@ -49,8 +52,10 @@ const app = {
   get built() { return built; },
   get panels() { return ui.panels; },
   /** The destination this place belongs to: Mars, whether in orbit or on the ground. Null aboard the ship. */
-  get base() { return app.dest === SHIP ? null : app.dest?.base ?? app.dest; },
+  get base() { return inside(app.dest) ? null : app.dest?.base ?? app.dest; },
   get aboard() { return app.dest === SHIP; },
+  /** Aboard the ship, in the cabin or in the size room. */
+  get inside() { return inside(app.dest); },
   get landed() { return !!app.dest?.base; },
   go(id) { const shut = PLACES.find((p) => p.id === id && p.locked); if (shut) { app.locked(`${shut.name} is in the full game`); return; } app.mapOpen = false; if (id === app.dest?.id && !app.busy) { refresh(); return; } travel(BY_ID[id]); },
   step(n) { const i = app.base ? DESTINATIONS.indexOf(app.base) : n > 0 ? -1 : 0; travel(DESTINATIONS[(i + n + DESTINATIONS.length) % DESTINATIONS.length]); },
@@ -68,6 +73,19 @@ const app = {
   /** The last words of a trip that ends by itself, and then the way back. */
   finish(id, lines) { const at = app.dest; audio.speak(id, lines, (line) => { app.line = line; refresh(); }, () => { if (app.dest === at && !app.busy) travel(at.base); }); refresh(); },
   board() { if (!app.aboard) travel(SHIP); },
+  /** Through the door to the size room. */
+  sizes() { if (ROOM.locked) app.locked('The size room is in the full game'); else if (app.dest !== ROOM) travel(ROOM); },
+  /** Two worlds that go together are side by side. The first time, or when asked to, the narrator tells about them. */
+  met(pair, say) {
+    if (app.busy || !app.started) return; const isNew = !progress.compared(pair), all = app.dest.pairs.length;
+    if (isNew) { progress.compare(pair); audio.fx.found(); xr?.buzz(0.6, 90); toast(progress.pairs === all ? 'Every pair compared' : `${progress.pairs} of ${all} pairs compared`); }
+    if (isNew || say) narrate(pair.id, isNew ? 0.5 : 0.1); refresh();
+  },
+  /** The narrator stops in mid-sentence: something else is about to be told. */
+  quiet() { clearTimeout(nextLine); audio.stopVoice(); app.line = app.hint = app.active = null; },
+  /** On a screen, turn to look somewhere. */
+  face(yaw, pitch) { if (!app.inXR) lookTo = [lookYaw + Math.atan2(Math.sin(yaw - lookYaw), Math.cos(yaw - lookYaw)), pitch]; },
+  refresh() { if (app.hint && app.dest?.pairs) app.hint = built.hint(app.inXR); refresh(); },
   toggleMap(on = !app.mapOpen) { app.asked = null; app.mapOpen = on && !app.busy; refresh(); },
   toggleCaptions() { progress.captions = !progress.captions; refresh(); },
   toggleMusic() { audio.setMusic(!progress.music); refresh(); },
@@ -120,11 +138,14 @@ let lostWay = false; // the last jump failed, so its message stays up while you 
 let nextLine = 0; // a narration waiting to start; any newer action cancels it
 function narrate(scanId, delay = 0, full = false) {
   clearTimeout(nextLine);
-  const d = app.dest, scan = scanId && d.scans.find((s) => s.id === scanId), again = d === SHIP && toured && !full, id = scan ? `${d.id}-${scan.id}` : again ? 'ship-again' : d.id;
+  const d = app.dest, scan = scanId && (d.pairs ?? d.scans).find((s) => s.id === scanId), again = !full && known(d), id = scan ? `${d.id}-${scan.id}` : again ? `${d.id}-again` : d.id;
   app.active = scan ? scan.id : null; app.hint = null;
-  nextLine = setTimeout(() => { if (app.dest !== d || app.busy) return; audio.speak(id, scan ? scan.text : again ? d.again : d.say, (line) => { app.line = line; refresh(); }, () => { app.active = null; hintTime = 0.6; if (lookTo) lookTo = [0, 0]; refresh(); }); refresh(); }, delay * 1000);
+  nextLine = setTimeout(() => { if (app.dest !== d || app.busy) return; audio.speak(id, scan ? scan.text : again ? d.again : d.say, (line) => { app.line = line; refresh(); }, () => { app.active = null; hintTime = 0.6; if (lookTo && !d.pairs) lookTo = [0, 0]; refresh(); }); refresh(); }, delay * 1000);
 }
+/** Has the narrator introduced this place already? */
+const known = (d) => (d === SHIP && toured) || (d === ROOM && compared);
 function suggest() {
+  if (app.dest.pairs) { app.hint = built.hint(app.inXR); refresh(); return; }
   const left = app.dest.scans.length - progress.countFor(app.dest), trip = app.dest.trips?.find((t) => !progress.been(t));
   app.hint = app.aboard ? (app.inXR ? 'Point at a place in the glowing map and pull the trigger, or pinch' : 'Choose a place from the glowing map. Drag to look around.')
     : app.landed ? (built?.hint?.(app.inXR) ?? built?.things?.hint?.(app.inXR) ?? (app.inXR ? 'Look all around you. Press Back when you are ready to leave.' : 'Drag to look all around you, scroll to look closer.'))
@@ -136,45 +157,46 @@ function toast(line) { if (app.inXR) ui.toast(line); else flat.toast(line); }
 
 // ── travelling ───────────────────────────────────────────────────────────
 /** What is under your feet. Changing it needs a moment of darkness; changing the view does not. */
-const footing = (d) => (!d ? null : d === SHIP ? 'ship' : d.landing && !d.scene.drift ? d.id : 'deck');
+const footing = (d) => (!d ? null : inside(d) ? d.id : d.landing && !d.scene.drift ? d.id : 'deck');
 function drop(b) { world.remove(b.group); disposeTree(b.group); b.dispose?.(); }
 
 async function travel(dest, { quick = false } = {}) {
   if (!dest) return; if (app.busy && app.dest) { wantNext = dest; return; }
   const from = app.dest, step = footing(from) !== footing(dest);
-  clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); audio.fx.jump(); jump.close(dest.color, dest.landing && dest.base === from ? 1 : from?.landing && from.base === dest ? -1 : 0); app.hush();
-  if (!from) jump.dim(true, true); const began = performance.now(); if (from) refresh();
-  while (!jump.covered) await frame();
+  clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); app.hush(); const door = inside(from) && inside(dest); // from one room of the ship to the other there is no jump, only a door
+  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.jump(); jump.close(dest.color, dest.landing && dest.base === from ? 1 : from?.landing && from.base === dest ? -1 : 0); }
+  if (!from) jump.dim(true, true); const began = performance.now(); if (from) refresh(); if (from === ROOM) compared = true;
+  while (!(door ? jump.dark : jump.covered)) await frame();
   // The ship stays around you, with the stars rushing past its windows, until the next place is ready.
-  let old = from === SHIP ? built : null; if (old) old.leave(); else if (built) { drop(built); built = null; }
+  let old = from === SHIP && !door ? built : null; if (old) old.leave(); else if (built) { drop(built); built = null; }
   disposeTree(backdrop); backdrop.clear(); markers.clear(); app.dest = dest;
   try {
     // The sky is centred on the heart of the galaxy only where the black hole sits in front of it.
     // M87 is in another galaxy, so there it is turned to a sparse part and dimmed.
     sky.group.rotation.set(...((dest.base ?? dest).id === 'sgra' ? [0, 0, 0] : dest.id === 'm87' ? [1.45, 0.6, 0.3] : [0.35, 0.9, 0.55])); sky.group.updateMatrixWorld(true);
     const b = await BUILD[dest.scene.type](dest, { app, backdrop, skyMatrix: sky.group.matrixWorld, starrySky: () => loadTexture('sky_stars') });
-    await renderer.compileAsync(b.group, camera, scene); audio.preload(dest === SHIP && toured ? 'ship-again' : dest.id); for (const t of dest.trips ?? []) audio.preload(t.id);
-    if (!quick) await wait(Math.max(0, (step ? 1900 : 2100) - (performance.now() - began)));
+    await renderer.compileAsync(b.group, camera, scene); audio.preload(known(dest) ? `${dest.id}-again` : dest.id); for (const t of dest.trips ?? []) audio.preload(t.id);
+    if (!quick) await wait(Math.max(0, (door ? 700 : step ? 1900 : 2100) - (performance.now() - began)));
     if (step && from) { jump.dim(true); while (!jump.dark) await frame(); }
     if (old) { drop(old); old = null; }
-    const on = footing(dest); deck.floor(on === 'deck', on === 'ship'); jump.outside(on === 'ship'); jump.ground(on !== 'ship' && on !== 'deck'); lens = lensTo = 1;
-    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; dist = b.distance * 1.5; distTo = b.distance * fit(); yawVel = pitchVel = faceBy = tipBy = 0; lookYaw = !app.inXR && dest.landing ? (camera.aspect < 0.8 ? 0.5 : 0.30) : 0; lookPitch = 0; lookTo = null; // on a screen, start with the ship in view
+    const on = footing(dest); deck.floor(on === 'deck', inside(dest)); jump.outside(on === 'ship'); jump.ground(on !== 'ship' && on !== 'deck'); lens = lensTo = 1;
+    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; dist = b.distance * 1.5; distTo = b.distance * fit(); yawVel = pitchVel = faceBy = tipBy = 0; lookYaw = !app.inXR && dest.landing ? (camera.aspect < 0.8 ? 0.5 : 0.30) : 0; lookPitch = 0; lookTo = null; if (b.start && !app.inXR) [lookYaw, lookPitch] = b.start; // on a screen, start with the ship in view
     resize(); markers.set(dest, b); recenter(); place(0); scene.updateMatrixWorld(true);
     const type = dest.scene.type, s = b.sunDir?.toArray() ?? dest.scene.sunFrom ?? [-0.8, 0.34, 0.62]; deck.light(type === 'surface' && dest.scene.sun ? new THREE.Color(...dest.scene.sun) : type === 'planet' && !dest.scene.redSun ? '#fff3e0' : dest.color, type === 'planet' || type === 'surface' ? s : [0, type === 'ship' ? 1 : 0.4, type === 'ship' ? 0.6 : -1]);
     await renderer.compileAsync(scene, camera);
     for (let i = 0; i < 4; i++) await frame();                    // first draws upload geometry; do it behind the veil
     if (step) { ui.settle(); jump.dim(false); if (!quick) await wait(450); }
   } catch (e) {
-    jump.dim(false); if (old) app.dest = from; else if (dest.base) { wantNext ??= dest.base; lostWay = true; }     // still aboard, with the map; or back up to orbit
-    const what = dest === SHIP ? 'the ship' : dest.landing ? `the landing on ${dest.name.split(',')[0]}` : dest.name; if (app.inXR) toast(`Could not load ${what}`);
-    fail(`Could not load ${what}. Check the connection, then ${dest.base ? 'try again' : 'choose another place from the star map'}.`, e);
+    jump.dim(false); if (old) app.dest = from; else if (dest.base || dest === ROOM) { wantNext ??= dest.base ?? SHIP; lostWay = true; }     // still aboard, with the map; or back up to orbit, or through the door
+    const what = dest === SHIP ? 'the ship' : dest === ROOM ? 'the size room' : dest.landing ? `the landing on ${dest.name.split(',')[0]}` : dest.name; if (app.inXR) toast(`Could not load ${what}`);
+    fail(`Could not load ${what}. Check the connection, then ${dest.base || dest === ROOM ? 'try again' : 'choose another place from the star map'}.`, e);
   }
   if (wantNext && wantNext !== dest) { const n = wantNext; wantNext = null; app.busy = false; return travel(n); } wantNext = null;
   app.busy = false; jump.open(); sound();
-  const at = app.dest; if (built?.id !== at.id) { refresh(); return; } if (!lostWay) $('error').hidden = true; lostWay = false; if (at !== SHIP) toured = true;
-  if (at.base) { if (!progress.been(at)) { progress.go(at); if (app.started && at.landing) toast(`${progress.landings} of ${TOTAL_LANDINGS} landings made`); } } else if (at !== SHIP) progress.visit(at);
+  const at = app.dest; if (built?.id !== at.id) { refresh(); return; } if (!lostWay) $('error').hidden = true; lostWay = false; if (!inside(at)) toured = true;
+  if (at.base) { if (!progress.been(at)) { progress.go(at); if (app.started && at.landing) toast(`${progress.landings} of ${TOTAL_LANDINGS} landings made`); } } else if (!inside(at)) progress.visit(at);
   built?.refresh?.(); if (at === SHIP) unpack();
-  if (from?.base === at) hintTime = 0.6; else if (app.started) narrate(null, 1.1); refresh(); // coming back up, the introduction is not repeated
+  if (from?.base === at || (door && at === SHIP)) hintTime = 0.6; else if (app.started) narrate(null, 1.1); refresh(); // coming back up, the introduction is not repeated
 }
 /** Point out what you brought back. The shelf is to your right. */
 function unpack() {
@@ -235,8 +257,8 @@ function leaveVR() {
 function shownKey() { sky.setPixelScale(Math.min(2, devicePixelRatio)); }
 $('vr').onclick = $('b-vr').onclick = enterVR;
 // Browsers usually block VR for a page that sits inside another page, such as a preview.
-const framed = window.self !== window.top; $('send').href = questLink(gameAddress(location.href, framed));
-if (framed) $('novr').textContent = 'This is the on-screen preview. To play in VR, send the game to your Quest. Sound on: the tour is narrated.';
+const framed = window.self !== window.top, address = gameAddress(location.href, framed); if (address) $('send').href = questLink(address); else $('send').remove();
+if (framed || !address) $('novr').textContent = `${framed ? 'This is the on-screen preview. ' : ''}${address ? 'To play in VR, send the game to your Quest.' : framed ? 'VR does not start inside it.' : 'To play in VR, open this page in the headset\u2019s browser.'} Sound on: the tour is narrated.`;
 // Offer to send the game to a headset only where this browser cannot start VR itself.
 const vrHere = (ok) => { document.body.classList.toggle('has-vr', ok); document.body.classList.toggle('no-vr', !ok); };
 if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(vrHere, () => vrHere(false)); else vrHere(false);
@@ -246,7 +268,7 @@ function resize() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, options.has('dpr') ? +options.get('dpr') : phone ? 1.5 : 2)); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = lensAngle(); camera.updateProjectionMatrix(); sky?.setPixelScale(renderer.getPixelRatio()); if (built && !app.busy && !built.fixed) distTo = clamp(distTo, built.near, built.far * fit());
 }
 /** Field of view, top to bottom. Aboard the ship it has to be wide enough for the whole map. */
-function lensAngle() { if (built?.gaze) return clamp(50 * lens, 20, 104); const a = camera.aspect, across = (half) => 2 * THREE.MathUtils.radToDeg(Math.atan(half / a)), base = app.aboard ? (a < 0.8 ? clamp(across(0.40), 58, 82) : Math.max(50, across(0.67))) : a >= 1 ? 50 : 58; return base * (built?.fixed ? lens : 1); }
+function lensAngle() { if (built?.gaze) return clamp(50 * lens, 20, 104); const a = camera.aspect, across = (half) => 2 * THREE.MathUtils.radToDeg(Math.atan(half / a)), base = app.aboard ? (a < 0.8 ? clamp(across(0.40), 58, 82) : Math.max(50, across(0.67))) : built?.wide && a >= 1 ? 58 : a >= 1 ? 50 : 58; return base * (built?.fixed ? lens : 1); }
 addEventListener('resize', resize);
 // Out of graphics memory? Come back to the same place with half-size pictures.
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (quality === 'low') return fail('The graphics chip ran out of memory. Close other tabs, then reload the page.'); options.set('quality', 'low'); options.set('to', app.dest?.id ?? 'ship'); location.search = options.toString(); });
@@ -279,7 +301,7 @@ function tick(ms, xrFrame) {
   }
   const small = app.inXR ? 0.021 : 13 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700), letter = app.inXR ? 0.026 : 17 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700);
   markers.update(dt, head, app.started && !clean && !app.busy && !app.mapOpen, small, letter, app.inXR ? null : camera);
-  if (app.inXR) { if (app.aboard && !app.freshXR) follow(dt); xr.update(dt, head, ms); ui.update(dt); }
+  if (app.inXR) { if (app.inside && !app.freshXR) follow(dt); xr.update(dt, head, ms); ui.update(dt); }
   audio.tickVoice(); if (hintTime > 0 && (hintTime -= dt) <= 0 && !app.line && !app.busy) suggest();
   renderer.render(scene, camera); waiting.splice(0).forEach((r) => r());
 }

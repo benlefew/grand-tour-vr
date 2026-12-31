@@ -1,6 +1,7 @@
 // The same tour on an ordinary screen: page interface, mouse, touch and keys.
 import { THREE } from './gl.js';
 import { DESTINATIONS, PLACES, GROUPS } from './destinations.js';
+import { ROOM } from './sizes.js';
 import { LOCKED_TRIPS, FULL_GAME } from './edition.js';
 import { progress } from './progress.js';
 import { voiceState, fx } from './audio.js';
@@ -25,25 +26,25 @@ export function createFlat(app, canvas, markers) {
     $('groups').append(el('section', {}, el('h3', { textContent: g.title }), grid));
   }
   const bind = (id, f) => { $(id).onclick = () => { fx.press(); f(); }; };
-  bind('b-map', () => app.toggleMap()); bind('b-land', () => app.land()); bind('b-throw', () => app.throwOne()); bind('b-ship', () => app.board()); bind('b-close', () => app.toggleMap(false)); bind('b-prev', () => app.step(-1)); bind('b-next', () => app.step(1)); bind('b-play', () => app.playPause());
+  bind('b-map', () => app.toggleMap()); bind('b-land', () => app.land()); bind('b-throw', () => app.throwOne()); bind('b-ship', () => app.board()); bind('b-sizes', () => app.sizes()); if (ROOM.locked) { $('b-sizes').classList.add('shut'); $('b-sizes').firstElementChild.replaceWith(padlock()); } bind('b-close', () => app.toggleMap(false)); bind('b-prev', () => app.step(-1)); bind('b-next', () => app.step(1)); bind('b-play', () => app.playPause());
   bind('b-cc', () => app.toggleCaptions()); bind('b-music', () => app.toggleMusic()); bind('b-facts', () => { document.body.classList.toggle('facts-open'); });
 
   let shownDest = null;
   function refresh() {
     const d = app.dest; if (!d) return;
-    document.body.classList.toggle('busy', app.busy); document.body.classList.toggle('aboard', app.aboard); document.body.classList.toggle('landed', app.landed); document.body.classList.toggle('grounded', !!app.dest.landing); document.body.classList.toggle('skyworld', !!app.dest.scene?.world); $('map').hidden = !app.mapOpen;
+    document.body.classList.toggle('busy', app.busy); document.body.classList.toggle('aboard', app.aboard); document.body.classList.toggle('landed', app.landed); document.body.classList.toggle('sizes', !!d.pairs); document.body.classList.toggle('staged', !!app.built?.things?.staged); document.body.classList.toggle('grounded', !!app.dest.landing); document.body.classList.toggle('skyworld', !!app.dest.scene?.world); $('map').hidden = !app.mapOpen;
     if (shownDest !== d.id) {
       shownDest = d.id; document.documentElement.style.setProperty('--accent', d.color); $('name').textContent = d.name; $('kind').textContent = d.kind; $('b-land').hidden = !app.landed && !d.trips?.length; $('land-label').textContent = app.landed ? d.back : d.trips?.[0]?.button ?? '';
       document.querySelectorAll('.trip').forEach((b) => b.remove()); if (!app.landed) $('b-land').after(...(d.trips ?? []).slice(1).map((t) => { const b = el('button', { type: 'button', id: `trip-${t.id}`, className: 'trip' }, $('b-land').firstElementChild.cloneNode(true), el('span', { textContent: t.button })); b.onclick = () => { fx.press(); app.land(t); }; return b; }));
       if (!app.landed) $('b-ship').before(...(LOCKED_TRIPS[d.id] ?? []).map((s) => { const b = el('button', { type: 'button', className: 'trip shut' }, padlock(), el('span', { textContent: s })); b.onclick = () => { fx.press(); app.locked(`${s} in the full game`); }; return b; }));
       $('stats').replaceChildren(...d.stats.flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
-      $('finds').replaceChildren(...d.scans.map((s) => { const b = el('button', { type: 'button', id: `scan-${s.id}` }, el('i'), el('span', { textContent: s.name })); b.onclick = () => app.scan(s.id); return b; }));
+      $('finds').replaceChildren(...(d.pairs ?? d.scans).map((s) => { const b = el('button', { type: 'button', id: `${d.pairs ? 'pair' : 'scan'}-${s.id}` }, el('i'), el('span', { textContent: s.name })); b.onclick = () => (d.pairs ? app.built?.things.show(s.id) : app.scan(s.id)); return b; }));
     }
     const things = app.busy ? null : app.built?.things; $('b-throw').hidden = !things?.verb; $('throw-label').textContent = things?.verb ?? '';
-    d.scans.forEach((s, i) => { const b = $('finds').children[i]; b.classList.toggle('done', progress.has(d, s)); b.classList.toggle('on', app.active === s.id); });
+    (d.pairs ?? d.scans).forEach((s, i) => { const b = $('finds').children[i]; b.classList.toggle('done', d.pairs ? progress.compared(s) : progress.has(d, s)); b.classList.toggle('on', app.active === s.id); });
     const line = progress.captions && app.line ? app.line : app.line ? null : app.hint;
     $('caption').textContent = line ?? ''; $('caption').classList.toggle('hint', !app.line);
-    $('rank').textContent = `${progress.rank}, ${progress.found} of ${progress.total} discoveries`;
+    $('rank').textContent = d.pairs ? `Side by side, ${progress.pairs} of ${d.pairs.length} compared` : `${progress.rank}, ${progress.found} of ${progress.total} discoveries`;
     const v = voiceState(); $('b-play').dataset.state = v === 'playing' ? 'pause' : 'play'; $('b-play').setAttribute('aria-label', v === 'playing' ? 'Pause narration' : v === 'paused' ? 'Resume narration' : 'Replay narration');
     $('b-cc').setAttribute('aria-pressed', progress.captions); $('b-music').setAttribute('aria-pressed', progress.music);
     for (const x of DESTINATIONS) { const t = tiles.get(x.id), n = progress.countFor(x), done = x.trips.filter(progress.been); t.b.classList.toggle('here', x === app.base); t.dots.replaceChildren(...x.scans.map((_, i) => el('i', { className: i < n ? 'f' : '' })), ...done.map(() => el('span', { className: 'flag' }))); t.b.setAttribute('aria-label', `${x.name}, ${n} of ${x.scans.length} found${done.length ? `, ${done.length === 1 && done[0].landing ? 'landed' : `${done.length} of ${x.trips.length} trips made`}` : ''}`); }
@@ -77,7 +78,7 @@ export function createFlat(app, canvas, markers) {
     if (moved < 6) return; canvas.style.cursor = 'grabbing';
     const k = 3.0 / Math.min(innerWidth, innerHeight * 1.2); if (e.buttons & 2 || e.shiftKey) app.look(dx * k * 0.35, dy * k * 0.35); else app.turn(dx * k, dy * k, 1 / 60);
   });
-  const up = (e) => { if (!touches.delete(e.pointerId)) return; if (moved < 6 && e.type === 'pointerup' && !app.busy) { const m = under(e, e.pointerType === 'touch' ? 40 : 28); if (m) { if (m.tap) m.tap(app.camera); else if (m.go) { fx.press(); m.go(); } else app.scan(m.scan.id); } } canvas.style.cursor = 'grab'; };
+  const up = (e) => { if (!touches.delete(e.pointerId)) return; if (moved < 6 && e.type === 'pointerup' && !app.busy) { const m = under(e, e.pointerType === 'touch' ? 40 : 28); if (m) { if (m.tap) m.tap(app.camera); else if (m.go) { fx.press(); m.go(); } else app.scan(m.scan.id); } else app.built?.things?.miss?.(); } canvas.style.cursor = 'grab'; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (app.started) app.zoom(Math.sign(e.deltaY) * Math.min(0.2, Math.abs(e.deltaY) * 0.0015)); }, { passive: false });
 

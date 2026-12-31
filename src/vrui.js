@@ -1,6 +1,7 @@
 // Everything you read or press inside the headset.
 import { THREE } from './gl.js';
 import { PLACES, GROUPS } from './destinations.js';
+import { ROOM } from './sizes.js';
 import { LOCKED_TRIPS } from './edition.js';
 import { progress } from './progress.js';
 import { voiceState } from './audio.js';
@@ -30,7 +31,7 @@ export function createVRUI(app, deck) {
   const glass = (g, p, r = 34) => box(g, 3, 3, p.w - 6, p.h - 6, r, GLASS, FAINT, 2);
 
   function drawInfo() {
-    const d = app.dest; aim(info, d.landing ? 62 : -54, 1.95, 1.50); // after a landing your ship stands on the left, so the facts hang on the right
+    const d = app.dest; if (d.pairs) wing(info, -1); else aim(info, d.landing ? 62 : -54, 1.95, 1.50); // after a landing your ship stands on the left, so the facts hang on the right
     info.draw((g, p) => {
       glass(g, p); let y = 98;
       text(g, d.name, 48, y, fitFont(g, d.name, d.name.length > 15 ? 58 : 70, p.w - 96, 500)); y += 54; text(g, d.kind, 48, y, fitFont(g, d.kind, 36, p.w - 96), d.color); y += 34;
@@ -39,8 +40,21 @@ export function createVRUI(app, deck) {
       }
     });
   }
+  /** In the size room the two panels lie to the left and right of the lectern, tilted like a desk, clear of the planets. */
+  function wing(p, side) { aim(p, side * 55, 1.04, 0.80); p.mesh.rotation.x = -0.95; p.mesh.scale.setScalar(0.60); }
+  function drawPairs(d) {
+    wing(finds, 1);
+    finds.draw((g, p) => {
+      glass(g, p); text(g, 'Side by side', 48, 88, font(52, 500)); text(g, `${progress.pairs} of ${d.pairs.length}`, p.w - 48, 88, font(36), SOFT, 'right');
+      d.pairs.forEach((s, i) => {
+        const y = 122 + i * 118, on = app.active === s.id, done = progress.compared(s); box(g, 32, y, p.w - 64, 106, 22, on ? 'rgba(244,241,234,.14)' : 'rgba(244,241,234,.055)', on ? d.color : FAINT, on ? 3 : 2);
+        g.beginPath(); g.arc(88, y + 53, 24, 0, 7); g.strokeStyle = done ? d.color : INK; g.lineWidth = 5; g.stroke(); if (done) { g.beginPath(); g.moveTo(77, y + 54); g.lineTo(86, y + 64); g.lineTo(101, y + 43); g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(); }
+        text(g, s.name, 138, y + 67, fitFont(g, s.name, 44, p.w - 230, 500)); p.region(32, y, p.w - 64, 106, () => app.built?.things.show(s.id), s.name);
+      });
+    });
+  }
   function drawFinds() {
-    const d = app.dest, n = progress.countFor(d);
+    const d = app.dest, n = progress.countFor(d); if (d.pairs) return drawPairs(d); aim(finds, 54, 1.95, 1.50); finds.mesh.scale.setScalar(1); info.mesh.scale.setScalar(1);
     finds.draw((g, p) => {
       glass(g, p);
       text(g, 'Discoveries', 48, 92, font(52, 500)); text(g, `${n} of ${d.scans.length}`, p.w - 48, 92, font(36), SOFT, 'right');
@@ -102,6 +116,9 @@ export function createVRUI(app, deck) {
     down: (g) => { g.beginPath(); g.moveTo(-15, -4); g.lineTo(0, 14); g.lineTo(15, -4); g.closePath(); g.fill(); g.fillRect(-4, -20, 8, 18); g.fillRect(-18, 19, 36, 5); },
     up: (g) => { g.beginPath(); g.moveTo(-15, 0); g.lineTo(0, -18); g.lineTo(15, 0); g.closePath(); g.fill(); g.fillRect(-4, -2, 8, 22); },
     ship: (g) => { g.beginPath(); g.moveTo(0, -25); g.quadraticCurveTo(12, -10, 11, 8); g.lineTo(24, 20); g.lineTo(9, 17); g.lineTo(0, 23); g.lineTo(-9, 17); g.lineTo(-24, 20); g.lineTo(-11, 8); g.quadraticCurveTo(-12, -10, 0, -25); g.fill(); },
+    sizes: (g) => { g.beginPath(); g.arc(-7, -2, 19, 0, 7); g.fill(); g.beginPath(); g.arc(20, 13, 6, 0, 7); g.fill(); },
+    lock: (g) => lock(g, 0, -3, 1.05, INK),
+    tidy: (g) => { g.lineWidth = 6; g.strokeStyle = g.fillStyle; g.lineCap = 'round'; g.beginPath(); g.arc(1, 2, 16, -2.5, 2.1); g.stroke(); g.beginPath(); g.moveTo(-23, -8); g.lineTo(-3, -11); g.lineTo(-14, -24); g.closePath(); g.fill(); },
     map: (g) => { for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { g.beginPath(); g.roundRect(x * 13 - 10, y * 13 - 10, 20, 20, 5); g.fill(); } },
     prev: (g) => { g.beginPath(); g.moveTo(14, -20); g.lineTo(-12, 0); g.lineTo(14, 20); g.closePath(); g.fill(); g.fillRect(-20, -20, 6, 40); },
     next: (g) => { g.beginPath(); g.moveTo(-14, -20); g.lineTo(12, 0); g.lineTo(-14, 20); g.closePath(); g.fill(); g.fillRect(14, -20, 6, 40); },
@@ -112,9 +129,9 @@ export function createVRUI(app, deck) {
   };
   function drawBar() {
     const v = voiceState(), c = app.dest?.color ?? INK;
-    const move = !app.aboard, next = move && app.dest?.trips?.length ? progress.next(app.dest) : null, turn = app.landed ? [['up', app.dest.landing ? 'Orbit' : 'Back', () => app.land(), true]] : next ? [['down', next.short, () => app.land(next), true]] : [];
+    const move = !app.inside, next = move && app.dest?.trips?.length ? progress.next(app.dest) : null, turn = app.landed ? [['up', app.dest.landing ? 'Orbit' : 'Back', () => app.land(), true]] : next ? [['down', next.short, () => app.land(next), true]] : [];
     const keys = [['map', 'Star map', () => app.toggleMap(), app.mapOpen], ...(move ? [['prev', 'Previous', () => app.step(-1)]] : []), [v === 'playing' ? 'pause' : 'play', v === 'playing' ? 'Pause' : v === 'paused' ? 'Resume' : 'Replay', () => app.playPause()],
-      ...(move ? [['next', 'Next', () => app.step(1)], ...turn, ['ship', 'Ship', () => app.board()]] : []), ['captions', 'Captions', () => app.toggleCaptions(), progress.captions], ['music', 'Music', () => app.toggleMusic(), progress.music]];
+      ...(move ? [['next', 'Next', () => app.step(1)], ...turn] : []), ...(app.aboard ? [[ROOM.locked ? 'lock' : 'sizes', 'Size room', () => app.sizes()]] : [['ship', 'Ship', () => app.board()]]), ...(app.dest?.pairs ? [['tidy', 'Put back', () => app.built?.things.tidy(), app.built?.things?.away]] : []), ['captions', 'Captions', () => app.toggleCaptions(), progress.captions], ['music', 'Music', () => app.toggleMusic(), progress.music]];
     bar.draw((g, p) => {
       const w = p.w / 8, x0 = (p.w - w * keys.length) / 2;
       keys.forEach(([icon, label, act, on], i) => {
@@ -130,7 +147,7 @@ export function createVRUI(app, deck) {
     /** Redraw whatever changed. Cheap to call often. */
     refresh(force) {
       if (!app.dest) return;
-      const now = { info: app.dest.id, finds: [app.dest.id, app.active, app.scanning, progress.found].join(), cap: [app.line, app.hint, progress.captions, app.mapOpen, app.busy].join('|'), map: [app.dest.id, progress.found, Object.keys(thumbs).length, app.mapOpen, app.asked].join(), pill: app.dest.id, bar: [app.dest.id, voiceState(), app.mapOpen, progress.captions, progress.music].join() };
+      const now = { info: app.dest.id, finds: [app.dest.id, app.active, app.scanning, progress.found, progress.pairs].join(), cap: [app.line, app.hint, progress.captions, app.mapOpen, app.busy].join('|'), map: [app.dest.id, progress.found, Object.keys(thumbs).length, app.mapOpen, app.asked].join(), pill: app.dest.id, bar: [app.dest.id, app.built?.things?.away, voiceState(), app.mapOpen, progress.captions, progress.music].join() };
       if (force || now.info !== key.info) drawInfo(); if (force || now.finds !== key.finds) drawFinds(); if (force || now.cap !== key.cap) drawCaption(); if (force || now.pill !== key.pill) drawPills();
       if (app.mapOpen && (force || now.map !== key.map)) drawMap(); if (force || now.bar !== key.bar) drawBar();
       const m = app.mapOpen ? now.map : key.map; key = now; key.map = m;
@@ -138,13 +155,13 @@ export function createVRUI(app, deck) {
     },
     /** Aboard the ship, captions sit below the hologram instead of across it. */
     settle() {
-      const k = app.aboard ? 0.74 : 1, set = (p, y, tilt) => { p.mesh.position.set(0, 1.6 + (y - 1.6) * k, -1.95 * k); p.mesh.scale.setScalar(k); p.mesh.rotation.x = tilt; }; // the same size to the eye, but nearer than the window frames
-      set(map, 1.62, 0); set(caption, app.aboard ? 0.72 : 1.03, app.aboard ? -0.3 : -0.2); set(toast, app.aboard ? 2.26 : 2.18, 0); noteTime = 0; toast.mesh.position.y += app.aboard ? 0 : 0.09;
+      const k = app.inside ? 0.74 : 1, set = (p, y, tilt) => { p.mesh.position.set(0, 1.6 + (y - 1.6) * k, -1.95 * k); p.mesh.scale.setScalar(k); p.mesh.rotation.x = tilt; }; // the same size to the eye, but nearer than the window frames
+      set(map, 1.62, 0); set(caption, app.inside ? 0.72 : 1.03, app.inside ? -0.3 : -0.2); set(toast, app.dest.pairs ? 2.62 : app.inside ? 2.26 : 2.18, 0); noteTime = 0; toast.mesh.position.y += app.inside ? 0 : 0.09;
     },
     toast(line) { toastTime = 4.5; toast.draw((g, p) => { g.font = font(48, 500); const w = g.measureText(line).width + 90; box(g, (p.w - w) / 2, 20, w, p.h - 40, 40, 'rgba(12,13,15,.86)', app.dest.color, 3); text(g, line, p.w / 2, p.h / 2 + 17, font(48, 500), INK, 'center'); }); },
     /** Two lines about what a rock, a probe or the ship is doing. Safe to call every frame. */
     note(title, sub, seconds = 6, low = false) {
-      const near = app.aboard; // in front of the hologram, and solid, so that its orbits do not run through the words
+      const near = app.inside; // in front of the hologram, and solid, so that its orbits do not run through the words
       noteTime = seconds; if (near) face(note, 0, 1.0, 1.80); else face(note, low ? 31 : 0, 1.95, low ? 1.23 : 2.04); note.mesh.scale.setScalar(near ? 0.64 : 1); const k = `${title}|${sub}|${near}`; if (k === noted) return; noted = k;
       note.draw((g, p) => { const f1 = fitFont(g, title, 56, p.w - 90, 500); g.font = f1; let w = g.measureText(title).width; const f2 = fitFont(g, sub, 38, p.w - 90); g.font = f2; w = Math.max(w, g.measureText(sub).width) + 84; box(g, (p.w - w) / 2, 10, w, p.h - 20, 34, near ? '#0f1013' : 'rgba(12,13,15,.82)', near ? FAINT : null); text(g, title, p.w / 2, sub ? 100 : 130, f1, INK, 'center'); if (sub) text(g, sub, p.w / 2, 168, f2, SOFT, 'center'); });
     },

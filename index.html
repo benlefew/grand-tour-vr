@@ -48,7 +48,7 @@ header p{color:var(--accent);font-size:19px;font-weight:400;margin-top:4px}
 header .row{gap:8px;margin-top:14px}header .row button{min-height:46px;padding:0 20px 0 15px;border-radius:23px;display:inline-flex;align-items:center;gap:9px;font-weight:500;font-size:18px;text-shadow:none;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line)}header .row button:hover{background:rgba(48,50,56,.9)}
 header .row svg{width:21px;height:21px;fill:currentColor;flex:none}header .row #b-land,header .row .trip{background:var(--accent);color:#111215;box-shadow:none}header .row #b-land:hover,header .row .trip:hover{background:#fff}header .row .shut,header .row .shut:hover{background:var(--glass);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}.lock{fill:currentColor}
 #b-land .up,.trip .up,.landed #b-land .dn{display:none}.landed #b-land .up{display:inline}.landed header p{color:var(--ink)}
-.aboard #b-ship,.aboard #b-prev,.aboard #b-next,.aboard #facts,.aboard #b-facts,.aboard #finds,.landed #finds{display:none!important}
+.staged:not(.facts-open) #facts,.aboard #b-ship,.aboard #b-prev,.aboard #b-next,.sizes #b-prev,.sizes #b-next,body:not(.aboard) #b-sizes,.sizes #b-throw .rk,body:not(.sizes) #b-throw .td,.aboard #facts,.aboard #b-facts,.aboard #finds,.landed #finds{display:none!important}
 #facts{grid-area:2/1/3/2;align-self:start;background:var(--glass);border-radius:16px;padding:6px 18px}
 dt{color:var(--soft);font-size:14px;padding-top:9px;border-top:1px solid var(--line)}dt:first-child{border:0}
 dd{margin:0 0 9px;font-weight:500;font-size:17px;line-height:1.25}
@@ -104,11 +104,14 @@ nav [aria-pressed=false]{color:rgba(244,241,234,.42)}
  #right{grid-area:3/1/4/2;gap:0}#rank{display:none}
  #finds{flex-direction:row;overflow-x:auto;pointer-events:auto;scrollbar-width:none}#finds button{flex:1 0 auto;font-size:15px;min-height:44px;padding:6px 14px 6px 10px;gap:8px}
  #caption{grid-area:4/1/5/2;min-height:3.2em;display:grid;place-items:center}nav{grid-area:5/1/6/2}
- #toast{top:176px;transform:translate(-50%,-460px)}#note{grid-area:3/1/4/2}
+ #toast{top:176px;transform:translate(-50%,-460px)}#note{grid-area:3/1/4/2}.sizes #note{grid-area:2/1/3/2}
  #b-facts{display:inline-flex}#groups section{grid-column:1/-1}
 }
 @media(max-width:560px){header .row button{font-size:16px;padding:0 15px 0 12px;gap:7px}nav{gap:0}nav button{padding:0 9px;min-width:44px}nav #b-map{padding:0 14px}nav #b-map span,#b-vr{display:none}.has-vr #b-vr{display:none}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tile b{font-size:15px}}
-@media(max-height:640px) and (min-width:901px){#facts{display:none}}
+@media(max-height:640px) and (min-width:901px){#facts{display:none}.sizes #finds{gap:5px}.sizes #finds button{min-height:38px;padding-block:3px}}
+@media(max-height:480px){.sizes #toast{top:12px!important;transform:translate(-50%,-90px)}.sizes #toast.show{transform:translate(-50%,0)}}
+@media(max-height:480px) and (min-width:901px){.sizes #finds{gap:3px}.sizes #finds button{min-height:30px;font-size:15px}}
+@media(max-height:480px) and (min-width:561px){.staged #right{display:none}.sizes #note{grid-area:1/1/4/-1;justify-self:end;align-self:start;max-width:290px;font-size:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 <script type="module" src="src/main.js"></script>
@@ -132,7 +135,7 @@ nav [aria-pressed=false]{color:rgba(244,241,234,.42)}
   <header><h2 id="name"></h2><p id="kind"></p>
     <div class="row">
       <button id="b-land" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="dn" d="M10.5 3h3v8H18l-6 7-6-7h4.5zM5 19.5h14V22H5z"/><path class="up" d="M12 3l6.5 7.5h-5V21h-3V10.5h-5z"/></svg><span id="land-label"></span></button>
-      <button id="b-throw" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3-4 5 .5 3 4-1.5 5-5.5 2L7 17z"/><path d="M2 9.5C5 5 9 3.5 13 4.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="throw-label"></span></button>
+      <button id="b-throw" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><g class="rk"><path d="M8 12l3-4 5 .5 3 4-1.5 5-5.5 2L7 17z"/><path d="M2 9.5C5 5 9 3.5 13 4.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></g><g class="td"><path d="M6.500 7.500a7.500 7.500 0 1 1-1.500 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M3 3l1.200 8.200L11 7z"/></g></svg><span id="throw-label"></span></button>
       <button id="b-ship" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3 3 4.3 6.5 4 11l5 5-5.5-1L12 20l-3.5-3L3 18l5-5c-.3-4.5 1-8 4-11z"/></svg><span>Ship</span></button>
     </div>
   </header>
@@ -142,6 +145,7 @@ nav [aria-pressed=false]{color:rgba(244,241,234,.42)}
   <p id="caption" role="status" aria-live="polite"></p>
   <nav aria-label="Controls">
     <button id="b-map" type="button" aria-label="Star map"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg><span>Star map</span></button>
+    <button id="b-sizes" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9.500" cy="11" r="7.500"/><circle cx="20" cy="17" r="2.500"/></svg><span>Size room</span></button>
     <button id="b-prev" type="button" aria-label="Previous place"><svg viewBox="0 0 24 24"><path d="M20 4v16L8 12zM4 4h3v16H4z"/></svg></button>
     <button id="b-play" type="button" aria-label="Pause narration"><svg class="pl" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg></button>
     <button id="b-next" type="button" aria-label="Next place"><svg viewBox="0 0 24 24"><path d="M4 4l12 8-12 8zM17 4h3v16h-3z"/></svg></button>

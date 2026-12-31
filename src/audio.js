@@ -144,6 +144,7 @@ export const fx = {
   clang(loud, delay, pan) { knock(1700, 0.08, 1.3 * loud, delay, pan); for (const f of [410, 1130, 1870]) tone(f, f * 0.99, 0.5, 0.05 * loud, 'sine', delay); },
   chute: () => knock(300, 0.5, 1.6), lost: () => { tone(620, 610, 0.12, 0.10); tone(420, 400, 0.35, 0.10, 'sine', 0.16); },
 
+  door: () => { knock(240, 0.45, 1.4); tone(90, 130, 0.5, 0.10); knock(420, 0.12, 0.9, 0.42); },
   hover: () => tone(740, 780, 0.05, 0.05), press: () => tone(520, 660, 0.09, 0.16),
   scan: () => tone(260, 1040, 0.85, 0.10, 'triangle'),
   found: () => { tone(660, 660, 0.5, 0.15); tone(880, 880, 0.6, 0.13, 'sine', 0.11); tone(1320, 1320, 0.9, 0.10, 'sine', 0.22); },

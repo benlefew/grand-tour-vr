@@ -110,5 +110,5 @@ export const LOCKED_TRIPS = {
     "Watch it explode"
   ]
 };
-export const BEYOND = "13 more places, 12 more landings, a supernova and a fall into a black hole";
+export const BEYOND = "13 more places, 12 more landings, a size room, a supernova and a fall into a black hole";
 export const FULL_GAME = "";

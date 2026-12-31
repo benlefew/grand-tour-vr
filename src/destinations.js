@@ -10,6 +10,7 @@
 
 import { LANDINGS, TRIPS } from './landings.js';
 import { LOCKED } from './edition.js';
+import { ROOM } from './sizes.js';
 
 export const GROUPS = [
   { id: 'planets', title: 'Planets' },
@@ -859,9 +860,9 @@ export const PLACES = [...DESTINATIONS];
 for (const l of LOCKED) PLACES.splice(l.at, 0, { ...l, locked: true, stats: [], scans: [], trips: [] });
 
 export const ALL_TRIPS = DESTINATIONS.flatMap((d) => d.trips);
-export const BY_ID = Object.fromEntries([...DESTINATIONS, SHIP, ...ALL_TRIPS].map((d) => [d.id, d]));
+export const BY_ID = Object.fromEntries([...DESTINATIONS, SHIP, ...(ROOM.locked ? [] : [ROOM]), ...ALL_TRIPS].map((d) => [d.id, d]));
 export const TOTAL_SCANS = DESTINATIONS.reduce((n, d) => n + d.scans.length, 0);
 export const TOTAL_LANDINGS = ALL_TRIPS.filter((t) => t.landing).length;
 
 /** Every narration clip as [file name, lines]. */
-export const CLIPS = [['ship', SHIP.say], ['ship-again', SHIP.again], ...DESTINATIONS.flatMap((d) => [[d.id, d.say], ...d.scans.map((s) => [`${d.id}-${s.id}`, s.text]), ...d.trips.flatMap((t) => [[t.id, t.say], ...(t.end ? [[`${t.id}-end`, t.end]] : [])])])];
+export const CLIPS = [['ship', SHIP.say], ['ship-again', SHIP.again], ...(ROOM.locked ? [] : [['sizes', ROOM.say], ['sizes-again', ROOM.again], ...ROOM.pairs.map((p) => [`sizes-${p.id}`, p.text])]), ...DESTINATIONS.flatMap((d) => [[d.id, d.say], ...d.scans.map((s) => [`${d.id}-${s.id}`, s.text]), ...d.trips.flatMap((t) => [[t.id, t.say], ...(t.end ? [[`${t.id}-end`, t.end]] : [])])])];
