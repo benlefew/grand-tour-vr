@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Our Grand Universe: free demo</title>
+<meta name="claude:search" content="A free demo of a space exploration game for the Meta Quest 3 headset that also plays on an ordinary screen. The player starts in a small spaceship and picks a place from its holographic star map. Eight places are open: Earth, the Moon, Mars, Jupiter, Saturn, Betelgeuse, the black hole M87* and the Pillars of Creation. The player can land on the Moon and Mars, and dive into the clouds of Saturn.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<style>
+@font-face{font-family:Jost;font-weight:400;src:url(assets/fonts/jost-latin-400-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Jost;font-weight:500;src:url(assets/fonts/jost-latin-500-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Jost;font-weight:600;src:url(assets/fonts/jost-latin-600-normal.woff2) format("woff2");font-display:swap}
+:root{color-scheme:dark;--ink:#f4f1ea;--soft:rgba(244,241,234,.7);--line:rgba(244,241,234,.2);--glass:rgba(17,18,21,.82);--accent:#7fb6e6;--pad:max(16px,env(safe-area-inset-left,0px))}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:#000;color:var(--ink);font:400 17px/1.45 Jost,Futura,"Century Gothic",sans-serif}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+h1,h2,h3,p,dl{margin:0;font-weight:500}
+
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;gap:18px;padding:32px var(--pad) max(36px,env(safe-area-inset-bottom,0px));padding-left:max(6vw,var(--pad));background:linear-gradient(0deg,rgba(0,0,0,.82),rgba(0,0,0,.35) 45%,transparent 75%)}
+#start h1{font-size:clamp(48px,5.8vw,84px);line-height:.98;font-weight:600}
+#start .demo{display:inline-block;vertical-align:middle;margin-left:.15em;padding:.3em .8em;border-radius:2em;font-size:20px;line-height:1.2;font-weight:500;background:var(--accent);color:#111215}
+#start p{max-width:33em;font-weight:400;font-size:clamp(17px,2vw,20px);text-wrap:pretty}
+#start small{color:var(--soft);font-size:15px;max-width:36em}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+.big{min-height:54px;padding:12px 26px;border-radius:27px;font-weight:500;font-size:19px;background:var(--ink);color:#111215}
+.has-vr .big.ghost{background:rgba(17,18,21,.6);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}
+.big:hover{background:#fff;color:#111215}
+.big:disabled{opacity:.55;cursor:default}
+.has-vr .big.ghost:hover{background:#fff}
+#vr,#b-vr{display:none}.has-vr #vr,.has-vr #b-vr{display:inline-flex;align-items:center}
+.has-vr #novr{display:none}
+#send{display:none;align-items:center;text-decoration:none;background:rgba(17,18,21,.6);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}.no-vr #send{display:inline-flex}#send:hover{background:#fff;color:#111215}
+.playing #start{display:none}
+body:not(.playing) #hud,.clean #hud{display:none}
+body:not(.ready) button.big{opacity:.55;pointer-events:none}
+#loading{color:var(--soft)}.ready #loading{display:none}
+
+#hud{position:fixed;inset:0;pointer-events:none;padding:max(16px,env(safe-area-inset-top,0px)) var(--pad) max(16px,env(safe-area-inset-bottom,0px));display:grid;grid-template:auto 1fr auto auto/minmax(0,270px) minmax(0,1fr) minmax(0,250px);gap:14px 20px;transition:opacity .4s}
+.busy #hud{opacity:0;visibility:hidden}
+#hud button,#facts{pointer-events:auto}
+header{grid-area:1/1/2/3;text-shadow:0 1px 14px #000}
+header h2{font-size:clamp(32px,4.4vw,52px);line-height:1.02}
+header p{color:var(--accent);font-size:19px;font-weight:400;margin-top:4px}
+header .row{gap:8px;margin-top:14px}header .row button{min-height:46px;padding:0 20px 0 15px;border-radius:23px;display:inline-flex;align-items:center;gap:9px;font-weight:500;font-size:18px;text-shadow:none;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line)}header .row button:hover{background:rgba(48,50,56,.9)}
+header .row svg{width:21px;height:21px;fill:currentColor;flex:none}header .row #b-land,header .row .trip{background:var(--accent);color:#111215;box-shadow:none}header .row #b-land:hover,header .row .trip:hover{background:#fff}header .row .shut,header .row .shut:hover{background:var(--glass);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}.lock{fill:currentColor}
+#b-land .up,.trip .up,.landed #b-land .dn{display:none}.landed #b-land .up{display:inline}.landed header p{color:var(--ink)}
+.aboard #b-ship,.aboard #b-prev,.aboard #b-next,.aboard #facts,.aboard #b-facts,.aboard #finds,.landed #finds{display:none!important}
+#facts{grid-area:2/1/3/2;align-self:start;background:var(--glass);border-radius:16px;padding:6px 18px}
+dt{color:var(--soft);font-size:14px;padding-top:9px;border-top:1px solid var(--line)}dt:first-child{border:0}
+dd{margin:0 0 9px;font-weight:500;font-size:17px;line-height:1.25}
+#right{grid-area:1/3/3/4;display:flex;flex-direction:column;align-items:stretch;gap:14px;text-align:left}
+#rank{color:var(--soft);font-size:15px;text-shadow:0 1px 10px #000;text-align:right}
+#finds{display:flex;flex-direction:column;gap:8px}
+#finds button{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 16px 8px 13px;border-radius:14px;background:var(--glass);text-align:left;font-weight:500;line-height:1.15;box-shadow:inset 0 0 0 1px var(--line)}
+#finds button:hover{background:rgba(48,50,56,.9)}
+#finds button.on{box-shadow:inset 0 0 0 2px var(--accent)}
+#finds i{flex:none;width:20px;height:20px;border-radius:50%;border:2.5px solid var(--ink);display:grid;place-items:center}
+#finds i::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--ink)}
+#finds .done i{border-color:var(--accent)}
+#finds .done i::after{width:5px;height:9px;border-radius:0;background:none;border:solid var(--accent);border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+#caption{grid-area:3/1/4/4;justify-self:center;max-width:46em;padding:10px 20px;border-radius:16px;background:rgba(12,13,15,.78);font-size:clamp(17px,1.9vw,21px);line-height:1.35;text-align:center;text-wrap:balance}
+#caption:empty{visibility:hidden}#caption.hint{color:var(--soft)}
+nav{grid-area:4/1/5/4;justify-self:center;display:flex;gap:6px;padding:6px;border-radius:30px;background:var(--glass);max-width:100%}
+nav button{min-width:48px;height:48px;border-radius:24px;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:0 13px;font-weight:500}
+nav button:hover{background:rgba(244,241,234,.14)}
+nav svg{width:22px;height:22px;fill:currentColor;flex:none}
+nav #b-map{background:var(--ink);color:#111215;padding:0 20px 0 16px}nav #b-map:hover{background:#fff}
+nav [aria-pressed=false]{color:rgba(244,241,234,.42)}
+#b-play[data-state=play] .pa,#b-play[data-state=pause] .pl{display:none}
+#b-facts{display:none}
+
+#map{position:fixed;inset:0;overflow:auto;background:rgba(8,8,10,.94);padding:max(20px,env(safe-area-inset-top,0px)) max(4vw,16px) 40px}
+#map header{display:flex;justify-content:space-between;align-items:center;gap:16px;max-width:1240px;margin:0 auto 8px}
+#groups{max-width:1240px;margin:auto;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:22px 28px}
+#groups section{grid-column:span 6}#groups section:first-child{grid-column:1/-1}
+#map footer{max-width:1240px;margin:34px auto 0;padding-top:16px;border-top:1px solid var(--line);color:var(--soft);font-size:14px}#map footer p{font-weight:400;max-width:80em;margin-bottom:8px}#map footer a{color:var(--ink)}
+#groups h3{font-size:18px;color:var(--soft);font-weight:400;margin-bottom:8px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px 12px}
+.tile{text-align:left;padding:0;display:grid;gap:3px;align-content:start;border-radius:14px}
+.tile img{width:100%;aspect-ratio:294/214;object-fit:cover;border-radius:14px;background:#0a0a0c;display:block;box-shadow:0 0 0 1px var(--line)}
+.tile:hover img,.tile.here img{box-shadow:0 0 0 3px var(--c)}
+.tile b{font-weight:500;line-height:1.2;margin-top:5px}
+.dots{display:flex;gap:6px;height:12px;align-items:center}.dots i{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--soft)}.dots i.f{background:var(--c);border-color:var(--c)}.flag{width:11px;height:12px;background:var(--c);clip-path:polygon(0 0,100% 28%,18% 56%,18% 100%,0 100%)}
+.tile.shut img{filter:brightness(.42) saturate(.7)}.tile.shut img,.tile.shut .lock{grid-area:1/1}.tile.shut b{color:var(--soft)}.tile.shut .dots{height:auto;color:var(--soft);font-size:14px;line-height:1.2}.tile.shut .lock{place-self:center;width:32px;z-index:1}
+#offer{position:fixed;inset:0;z-index:4;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6)}#offer>div{width:min(480px,100%);background:#1b1c20;border-radius:22px;padding:26px 28px;display:grid;gap:12px}#offer .lock{width:34px;height:34px}#offer h2{font-size:28px;line-height:1.15;text-wrap:balance}#offer p{color:var(--soft);font-weight:400;font-size:18px}#offer .row{margin-top:8px}#offer .big{display:inline-flex;align-items:center;text-decoration:none}#offer .ghost{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}
+.round{width:48px;height:48px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center;flex:none}.round:hover{background:rgba(244,241,234,.14)}
+.round svg{width:20px;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
+#toast{position:fixed;left:50%;top:22px;transform:translate(-50%,-90px);background:var(--glass);box-shadow:inset 0 0 0 2px var(--accent);border-radius:26px;padding:12px 24px;font-weight:500;font-size:19px;transition:transform .45s;pointer-events:none;white-space:nowrap;max-width:94vw}
+#toast.show{transform:translate(-50%,0)}
+#note{grid-area:2/1/3/4;align-self:end;justify-self:center;display:grid;gap:1px;text-align:center;background:rgba(12,13,15,.78);border-radius:18px;padding:10px 22px;pointer-events:none;max-width:min(100%,36em);text-wrap:balance;font-size:17px;color:var(--soft)}#note b{font-weight:500;font-size:22px;line-height:1.25;color:var(--ink)}#note[hidden],.busy #note,.clean #note{display:none}
+#error{position:fixed;left:50%;top:18px;transform:translateX(-50%);width:min(560px,92vw);background:#f4f1ea;color:#1b1c20;border-radius:14px;padding:14px 18px;z-index:5}
+
+/* After a landing the ship stands on the left, so the facts go right: up in the empty sky, or at the side if a planet hangs there. */
+@media(min-width:901px){.grounded #facts{grid-area:2/3/3/4}}
+@media(min-width:1180px){.grounded #toast{top:112px}.grounded #toast:not(.show){transform:translate(-50%,-190px)}.grounded:not(.skyworld) #facts{grid-area:1/2/3/4;justify-self:end;margin-top:38px;width:456px}.grounded:not(.skyworld) #stats{columns:2;column-gap:28px}.grounded:not(.skyworld) dt{break-after:avoid}.grounded:not(.skyworld) dt:nth-of-type(4){break-before:column;border:0}}
+@media(min-width:901px) and (max-height:760px){dt{font-size:13px;padding-top:5px}dd{font-size:15px;line-height:1.2;margin-bottom:5px}}
+@media(max-width:900px){
+ #hud{grid-template:auto 1fr auto auto auto/minmax(0,1fr);gap:10px}
+ header{grid-area:1/1}#facts{grid-area:2/1;display:none;width:min(300px,100%)}.facts-open #facts{display:block}
+ #right{grid-area:3/1/4/2;gap:0}#rank{display:none}
+ #finds{flex-direction:row;overflow-x:auto;pointer-events:auto;scrollbar-width:none}#finds button{flex:1 0 auto;font-size:15px;min-height:44px;padding:6px 14px 6px 10px;gap:8px}
+ #caption{grid-area:4/1/5/2;min-height:3.2em;display:grid;place-items:center}nav{grid-area:5/1/6/2}
+ #toast{top:176px;transform:translate(-50%,-460px)}#note{grid-area:3/1/4/2}
+ #b-facts{display:inline-flex}#groups section{grid-column:1/-1}
+}
+@media(max-width:560px){header .row button{font-size:16px;padding:0 15px 0 12px;gap:7px}nav{gap:0}nav button{padding:0 9px;min-width:44px}nav #b-map{padding:0 14px}nav #b-map span,#b-vr{display:none}.has-vr #b-vr{display:none}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tile b{font-size:15px}}
+@media(max-height:640px) and (min-width:901px){#facts{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script type="module" src="src/main.js"></script>
+</head>
+<body>
+<canvas id="view" aria-label="Three-dimensional view of the place you are visiting"></canvas>
+
+<main id="start">
+  <h1>Our Grand Universe <span class="demo">Free demo</span></h1>
+  <p>Your ship is waiting above Earth. This free demo opens eight places on its glowing star map, from the rings of Saturn to the edge of a black hole. Land on the Moon and Mars, throw rocks in their gravity, or drop a probe into Saturn's clouds. The full game has 21 places and 15 landings.</p>
+  <div class="row">
+    <button id="vr" class="big" type="button">Enter VR</button>
+    <button id="explore" class="big ghost" type="button">Explore on this screen</button>
+    <a id="send" class="big" target="_blank" rel="noopener">Send to my Quest</a>
+    <span id="loading" role="status">Getting your ship ready</span>
+  </div>
+  <small id="novr">To play in VR, send the game to your Quest, or open this page in the headset's browser. Sound on: the tour is narrated.</small>
+</main>
+
+<div id="hud">
+  <header><h2 id="name"></h2><p id="kind"></p>
+    <div class="row">
+      <button id="b-land" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="dn" d="M10.5 3h3v8H18l-6 7-6-7h4.5zM5 19.5h14V22H5z"/><path class="up" d="M12 3l6.5 7.5h-5V21h-3V10.5h-5z"/></svg><span id="land-label"></span></button>
+      <button id="b-throw" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3-4 5 .5 3 4-1.5 5-5.5 2L7 17z"/><path d="M2 9.5C5 5 9 3.5 13 4.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="throw-label"></span></button>
+      <button id="b-ship" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3 3 4.3 6.5 4 11l5 5-5.5-1L12 20l-3.5-3L3 18l5-5c-.3-4.5 1-8 4-11z"/></svg><span>Ship</span></button>
+    </div>
+  </header>
+  <section id="facts" aria-label="Key facts"><dl id="stats"></dl></section>
+  <section id="right" aria-label="Discoveries"><p id="rank"></p><div id="finds"></div></section>
+  <div id="note" role="status" hidden></div>
+  <p id="caption" role="status" aria-live="polite"></p>
+  <nav aria-label="Controls">
+    <button id="b-map" type="button" aria-label="Star map"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg><span>Star map</span></button>
+    <button id="b-prev" type="button" aria-label="Previous place"><svg viewBox="0 0 24 24"><path d="M20 4v16L8 12zM4 4h3v16H4z"/></svg></button>
+    <button id="b-play" type="button" aria-label="Pause narration"><svg class="pl" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg></button>
+    <button id="b-next" type="button" aria-label="Next place"><svg viewBox="0 0 24 24"><path d="M4 4l12 8-12 8zM17 4h3v16h-3z"/></svg></button>
+    <button id="b-cc" type="button" aria-label="Captions" aria-pressed="true"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 4h16a3 3 0 013 3v10a3 3 0 01-3 3H4a3 3 0 01-3-3V7a3 3 0 013-3zm1 5v2.4h14V9zm0 5v2.4h6V14zm8 0v2.4h6V14z"/></svg></button>
+    <button id="b-music" type="button" aria-label="Music" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9 4l12-2v14.5a3.3 2.7 0 11-2-2.5V7l-8 1.4v10.1a3.3 2.7 0 11-2-2.5z"/></svg></button>
+    <button id="b-facts" type="button">Facts</button>
+    <button id="b-vr" type="button">Enter VR</button>
+  </nav>
+</div>
+
+<div id="map" hidden role="dialog" aria-label="Star map">
+  <header><h2>Where to next?</h2><button id="b-close" class="round" type="button" aria-label="Close the star map"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
+  <div id="groups"></div>
+  <footer>
+    <p>Maps from NASA, JAXA and USGS Astrogeology. Jupiter: NASA, ESA, A. Simon (GSFC), M.H. Wong (UC Berkeley). Crab Nebula: NASA, ESA, Allison Loll/Jeff Hester (ASU), Davide De Martin (ESA/Hubble). Pillars of Creation: NASA, ESA/Hubble, Hubble Heritage Team. Uranus, Neptune and Saturn's rings after Solar System Scope. Saturn after Oleg Pluton. These are used under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> and have been changed. Milky Way: NASA/JPL-Caltech/R. Hurt (SSC/Caltech). Sky: ESA/Gaia/DPAC, <a href="https://creativecommons.org/licenses/by-sa/3.0/igo/" target="_blank" rel="noopener">CC BY-SA 3.0 IGO</a>, acknowledgement A. Moitinho, changed. The voice is synthetic (Kokoro).</p>
+    <p>Star surfaces, planets of other stars, Titan and the clouds of Venus are artist's impressions. The landing sites are computer-made landscapes, based on what spacecraft have seen. They are not photographs.</p>
+  </footer>
+</div>
+<div id="toast" role="status"></div>
+<div id="error" role="alert" hidden></div>
+</body>
+</html>

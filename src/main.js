@@ -1,0 +1,293 @@
+// Our Grand Universe: teleport around the universe in a Quest 3 (or any browser).
+//
+// There are three kinds of place: the ship, where the tour starts; a glass deck
+// in orbit near each destination; and, for some of those, a landing.
+import { THREE, shared, initGL, loadTexture, disposeTree } from './gl.js';
+import { DESTINATIONS, PLACES, SHIP, BY_ID, TOTAL_LANDINGS } from './destinations.js';
+import { DEMO, BEYOND } from './edition.js';
+import { createSky } from './sky.js';
+import { createDeck } from './deck.js';
+import { createJump } from './jump.js';
+import { createMarkers } from './markers.js';
+import { createVRUI, loadThumbs } from './vrui.js';
+import { createXRInput } from './xrinput.js';
+import { createFlat } from './flat.js';
+import { progress } from './progress.js';
+import * as audio from './audio.js';
+import { BUILD } from './scenes/index.js';
+import { gameAddress, questLink } from './share.js';
+
+const SKY = { crab: 0.5, pillars: 0.6, milkyway: 0.0 };          // how much of our own night sky to show; elsewhere 1
+const $ = (id) => document.getElementById(id);
+const options = new URLSearchParams(location.search);
+const clean = options.has('clean'); document.body.classList.toggle('clean', clean);   // no interface, for pictures
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const clamp = THREE.MathUtils.clamp;
+
+// ── renderer ─────────────────────────────────────────────────────────────
+const canvas = $('view');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch (e) { fail('This browser cannot draw 3D graphics (WebGL 2 is off or missing).', e); throw e; }
+renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor'); renderer.info.autoReset = true;
+const headset = /OculusBrowser|Quest/i.test(navigator.userAgent), phone = !headset && matchMedia('(pointer: coarse)').matches;
+const quality = options.get('quality') ?? (phone || renderer.capabilities.maxTextureSize < 8192 ? 'low' : 'high');
+initGL(renderer, quality);
+
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.05, 5000), rig = new THREE.Group();
+scene.background = new THREE.Color(0); rig.add(camera); scene.add(rig);
+const world = new THREE.Group(), backdrop = new THREE.Group(); scene.add(world, backdrop);
+const deck = createDeck(), jump = createJump(), markers = createMarkers(); scene.add(deck.group, jump.group, markers.group); deck.group.visible = false;
+const head = new THREE.Vector3(0, 1.6, 0), fwd = new THREE.Vector3();
+
+// ── state and actions shared by the headset and the page ─────────────────
+let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, wantNext = null, hintTime = 0;
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
+const pitchNode = () => (built.ownSky ? built.spin : built.group);
+
+const app = {
+  camera, markers, renderer, dest: null, busy: true, started: false, inXR: false, mapOpen: false, line: null, hint: null, active: null, scanning: false, asked: null,
+  get built() { return built; },
+  get panels() { return ui.panels; },
+  /** The destination this place belongs to: Mars, whether in orbit or on the ground. Null aboard the ship. */
+  get base() { return app.dest === SHIP ? null : app.dest?.base ?? app.dest; },
+  get aboard() { return app.dest === SHIP; },
+  get landed() { return !!app.dest?.base; },
+  go(id) { const shut = PLACES.find((p) => p.id === id && p.locked); if (shut) { app.locked(`${shut.name} is in the full game`); return; } app.mapOpen = false; if (id === app.dest?.id && !app.busy) { refresh(); return; } travel(BY_ID[id]); },
+  step(n) { const i = app.base ? DESTINATIONS.indexOf(app.base) : n > 0 ? -1 : 0; travel(DESTINATIONS[(i + n + DESTINATIONS.length) % DESTINATIONS.length]); },
+  /** Make a trip from here, by default the next one you have not made, or go back up to orbit. */
+  land(trip) { if (app.landed) travel(app.base); else if (app.dest?.trips?.length) travel(trip ?? progress.next(app.dest)); },
+  /** In the demo: say that something is only in the full game. On the headset's open map, the heading says it. */
+  locked(title, shut = true) { if (!app.inXR) flat.offer(title, BEYOND, shut); else if (app.mapOpen) { app.asked = title; ui.refresh(); } else ui.note(title, BEYOND, 7); },
+  /** On a screen: pick something up and throw it, always at the same speed, so that worlds can be compared. */
+  throwOne() { if (!app.busy) built?.things?.throwOne?.(camera); },
+  /** Two lines about what is going on. In a headset, `low` puts them beside the view, by the way back, instead of above it. */
+  note(title, sub, seconds, low = false) { if (clean) return; if (app.inXR) ui.note(title, sub, seconds, low); else flat.note(title, sub, seconds); },
+  hush() { ui.hush(); flat.hush(); },
+  /** On a screen, keep something that is flying away in view. */
+  watch(p) { if (app.inXR || dragging > 0) return; const n = tmpV.copy(p).project(camera), front = tmpV2.copy(p).applyMatrix4(camera.matrixWorldInverse).z < 0; if (front && Math.abs(n.x) < 0.7 && n.y < 0.62 && n.y > -0.2) return; tmpV2.copy(p).sub(head).normalize(); const yaw = Math.atan2(-tmpV2.x, -tmpV2.z), near = lookYaw + Math.atan2(Math.sin(yaw - lookYaw), Math.cos(yaw - lookYaw)); lookTo = [near, clamp(tmpV2.y < 0 ? Math.asin(tmpV2.y) : Math.asin(tmpV2.y) * 0.8, -1.2, 0.9)]; },
+  /** The last words of a trip that ends by itself, and then the way back. */
+  finish(id, lines) { const at = app.dest; audio.speak(id, lines, (line) => { app.line = line; refresh(); }, () => { if (app.dest === at && !app.busy) travel(at.base); }); refresh(); },
+  board() { if (!app.aboard) travel(SHIP); },
+  toggleMap(on = !app.mapOpen) { app.asked = null; app.mapOpen = on && !app.busy; refresh(); },
+  toggleCaptions() { progress.captions = !progress.captions; refresh(); },
+  toggleMusic() { audio.setMusic(!progress.music); refresh(); },
+  playPause() { if (app.busy) return; if (!audio.togglePause()) narrate(app.active ?? null, 0, true); refresh(); },
+  scan(id) {
+    const m = markers.byId(id); if (!m || app.busy || app.scanning || !app.started) return;
+    clearTimeout(nextLine); audio.stopVoice(); app.line = null; app.hint = null; app.active = id; app.scanning = true; app.mapOpen = false;
+    if (!m.seen) turnToFace(m); else if (!app.inXR) glance(m);
+    audio.fx.scan(); audio.preload(`${app.dest.id}-${id}`);
+    const at = app.dest;
+    markers.sweep(m, () => {
+      if (at !== app.dest) return; app.scanning = false;
+      const isNew = !progress.has(app.dest, m.scan), rank = progress.scan(app.dest, m.scan);
+      built.onScan?.(m.scan); audio.fx.found(); xr?.buzz(0.6, 90);
+      if (rank) { setTimeout(audio.fx.rank, 700); toast(`New rank: ${rank}`); } else if (isNew && progress.countFor(app.dest) === app.dest.scans.length) toast(`${app.dest.name}: every discovery found`);
+      if (DEMO && isNew && progress.found === progress.total) setTimeout(() => app.locked('You have found everything in the demo', false), 5000);
+      narrate(id, 0.35); refresh();
+    });
+    refresh();
+  },
+  turn(yaw, pitch, dt) { if (!built || app.busy) return; if (built.fixed) { if (!app.inXR) { app.look(yaw * 0.42 * lens, pitch * 0.42 * lens); dragging = built.gaze ? 6 : 2.5; } return; } faceBy = tipBy = 0; lookTo = [0, 0]; applyTurn(yaw, pitch); const k = 0.35; yawVel += (yaw / dt - yawVel) * k; pitchVel += (pitch / dt - pitchVel) * k; dragging = 0.08; },
+  zoom(d) { if (built?.fixed) { if (!app.inXR) { lensTo = clamp(lensTo * (1 + d), 0.4, built.gaze ? 2 : 1.15); if (built.gaze) dragging = 6; } } else if (built && !app.busy) distTo = clamp(distTo * (1 + d), built.near, built.far * fit()); },
+  look(yaw, pitch) { lookTo = null; lookYaw = built?.fixed ? lookYaw + yaw : clamp(lookYaw + yaw, -2.6, 2.6); lookPitch = clamp(lookPitch + pitch, -1.2, 1.2); },
+  snap(angle) { turnRig(angle); },
+  seek: audio.seek,
+};
+globalThis.grandTour = app;
+
+function applyTurn(yaw, pitch) {
+  const s = built.spin.rotation, p = pitchNode().rotation; s.y += yaw; const lim = built.limit;
+  if (lim) { s.y = clamp(s.y, spin0 - lim, spin0 + lim); } p.x = clamp(p.x + pitch, -(lim ? lim * 0.6 : built.limitTilt ? 0.75 : 1.25), lim ? lim * 0.6 : built.limitTilt ? 0.75 : 1.25);
+}
+/** Swing a hidden feature round to the front. */
+function turnToFace(m) {
+  if (m.scan.moon || m.scan.ring || built.ownSky || built.limit) return;
+  const c = built.group.getWorldPosition(new THREE.Vector3()), at = m.pos.clone().sub(c); // Polar features also need the world tipped toward you.
+  const el = Math.asin(clamp(at.y / at.length(), -1, 1)); tipBy = el > 0.8 ? el - 0.55 : el < -0.8 ? el + 0.55 : 0;
+  if (Math.hypot(at.x, at.z) < built.radius * 0.02) return;
+  faceBy = Math.atan2(Math.sin(THREE.MathUtils.degToRad(m.scan.face ?? 0) - Math.atan2(at.x, at.z)), Math.cos(THREE.MathUtils.degToRad(m.scan.face ?? 0) - Math.atan2(at.x, at.z)));
+}
+/** On a flat screen, look over at something outside the frame. */
+function glance(m) {
+  const n = m.pos.clone().project(camera), front = m.pos.clone().applyMatrix4(camera.matrixWorldInverse).z < 0; if (front && Math.abs(n.x) < 0.8 && Math.abs(n.y) < 0.8) return;
+  const d = m.pos.clone().sub(head).normalize(); lookTo = [Math.atan2(-d.x, -d.z) * 0.92, Math.asin(d.y) * 0.8];
+}
+/** A narrow window needs more distance to show the same thing. */
+function fit() { return app.inXR || built?.fixed ? 1 : (built?.flatFit ?? 1.12) * Math.max(1, 0.95 / Math.min(1, camera.aspect)); }
+
+let lostWay = false; // the last jump failed, so its message stays up while you are taken back
+let nextLine = 0; // a narration waiting to start; any newer action cancels it
+function narrate(scanId, delay = 0, full = false) {
+  clearTimeout(nextLine);
+  const d = app.dest, scan = scanId && d.scans.find((s) => s.id === scanId), again = d === SHIP && toured && !full, id = scan ? `${d.id}-${scan.id}` : again ? 'ship-again' : d.id;
+  app.active = scan ? scan.id : null; app.hint = null;
+  nextLine = setTimeout(() => { if (app.dest !== d || app.busy) return; audio.speak(id, scan ? scan.text : again ? d.again : d.say, (line) => { app.line = line; refresh(); }, () => { app.active = null; hintTime = 0.6; if (lookTo) lookTo = [0, 0]; refresh(); }); refresh(); }, delay * 1000);
+}
+function suggest() {
+  const left = app.dest.scans.length - progress.countFor(app.dest), trip = app.dest.trips?.find((t) => !progress.been(t));
+  app.hint = app.aboard ? (app.inXR ? 'Point at a place in the glowing map and pull the trigger, or pinch' : 'Choose a place from the glowing map. Drag to look around.')
+    : app.landed ? (built?.hint?.(app.inXR) ?? built?.things?.hint?.(app.inXR) ?? (app.inXR ? 'Look all around you. Press Back when you are ready to leave.' : 'Drag to look all around you, scroll to look closer.'))
+    : !left && trip ? `All found here. You can also ${trip.button.replace(/^./, (c) => c.toLowerCase())}.`
+    : left ? (app.inXR ? 'Point at a ring and pull the trigger, or pinch, to scan it' : 'Select a ring to scan it. Drag to turn, scroll to move closer.') : app.inXR ? 'All found here. Press Next, or open the star map.' : 'All found here. Choose Next, or open the star map.';
+  refresh();
+}
+function toast(line) { if (app.inXR) ui.toast(line); else flat.toast(line); }
+
+// ── travelling ───────────────────────────────────────────────────────────
+/** What is under your feet. Changing it needs a moment of darkness; changing the view does not. */
+const footing = (d) => (!d ? null : d === SHIP ? 'ship' : d.landing && !d.scene.drift ? d.id : 'deck');
+function drop(b) { world.remove(b.group); disposeTree(b.group); b.dispose?.(); }
+
+async function travel(dest, { quick = false } = {}) {
+  if (!dest) return; if (app.busy && app.dest) { wantNext = dest; return; }
+  const from = app.dest, step = footing(from) !== footing(dest);
+  clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); audio.fx.jump(); jump.close(dest.color, dest.landing && dest.base === from ? 1 : from?.landing && from.base === dest ? -1 : 0); app.hush();
+  if (!from) jump.dim(true, true); const began = performance.now(); if (from) refresh();
+  while (!jump.covered) await frame();
+  // The ship stays around you, with the stars rushing past its windows, until the next place is ready.
+  let old = from === SHIP ? built : null; if (old) old.leave(); else if (built) { drop(built); built = null; }
+  disposeTree(backdrop); backdrop.clear(); markers.clear(); app.dest = dest;
+  try {
+    // The sky is centred on the heart of the galaxy only where the black hole sits in front of it.
+    // M87 is in another galaxy, so there it is turned to a sparse part and dimmed.
+    sky.group.rotation.set(...((dest.base ?? dest).id === 'sgra' ? [0, 0, 0] : dest.id === 'm87' ? [1.45, 0.6, 0.3] : [0.35, 0.9, 0.55])); sky.group.updateMatrixWorld(true);
+    const b = await BUILD[dest.scene.type](dest, { app, backdrop, skyMatrix: sky.group.matrixWorld, starrySky: () => loadTexture('sky_stars') });
+    await renderer.compileAsync(b.group, camera, scene); audio.preload(dest === SHIP && toured ? 'ship-again' : dest.id); for (const t of dest.trips ?? []) audio.preload(t.id);
+    if (!quick) await wait(Math.max(0, (step ? 1900 : 2100) - (performance.now() - began)));
+    if (step && from) { jump.dim(true); while (!jump.dark) await frame(); }
+    if (old) { drop(old); old = null; }
+    const on = footing(dest); deck.floor(on === 'deck', on === 'ship'); jump.outside(on === 'ship'); jump.ground(on !== 'ship' && on !== 'deck'); lens = lensTo = 1;
+    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; dist = b.distance * 1.5; distTo = b.distance * fit(); yawVel = pitchVel = faceBy = tipBy = 0; lookYaw = !app.inXR && dest.landing ? (camera.aspect < 0.8 ? 0.5 : 0.30) : 0; lookPitch = 0; lookTo = null; // on a screen, start with the ship in view
+    resize(); markers.set(dest, b); recenter(); place(0); scene.updateMatrixWorld(true);
+    const type = dest.scene.type, s = b.sunDir?.toArray() ?? dest.scene.sunFrom ?? [-0.8, 0.34, 0.62]; deck.light(type === 'surface' && dest.scene.sun ? new THREE.Color(...dest.scene.sun) : type === 'planet' && !dest.scene.redSun ? '#fff3e0' : dest.color, type === 'planet' || type === 'surface' ? s : [0, type === 'ship' ? 1 : 0.4, type === 'ship' ? 0.6 : -1]);
+    await renderer.compileAsync(scene, camera);
+    for (let i = 0; i < 4; i++) await frame();                    // first draws upload geometry; do it behind the veil
+    if (step) { ui.settle(); jump.dim(false); if (!quick) await wait(450); }
+  } catch (e) {
+    jump.dim(false); if (old) app.dest = from; else if (dest.base) { wantNext ??= dest.base; lostWay = true; }     // still aboard, with the map; or back up to orbit
+    const what = dest === SHIP ? 'the ship' : dest.landing ? `the landing on ${dest.name.split(',')[0]}` : dest.name; if (app.inXR) toast(`Could not load ${what}`);
+    fail(`Could not load ${what}. Check the connection, then ${dest.base ? 'try again' : 'choose another place from the star map'}.`, e);
+  }
+  if (wantNext && wantNext !== dest) { const n = wantNext; wantNext = null; app.busy = false; return travel(n); } wantNext = null;
+  app.busy = false; jump.open(); sound();
+  const at = app.dest; if (built?.id !== at.id) { refresh(); return; } if (!lostWay) $('error').hidden = true; lostWay = false; if (at !== SHIP) toured = true;
+  if (at.base) { if (!progress.been(at)) { progress.go(at); if (app.started && at.landing) toast(`${progress.landings} of ${TOTAL_LANDINGS} landings made`); } } else if (at !== SHIP) progress.visit(at);
+  built?.refresh?.(); if (at === SHIP) unpack();
+  if (from?.base === at) hintTime = 0.6; else if (app.started) narrate(null, 1.1); refresh(); // coming back up, the introduction is not repeated
+}
+/** Point out what you brought back. The shelf is to your right. */
+function unpack() {
+  if (!app.started) return; const fresh = progress.unpack(); if (!fresh.length) return;
+  toast(fresh.length === 1 ? `New on the shelf to your right: ${fresh[0].souvenir.name}` : `${fresh.length} new souvenirs on the shelf to your right`); built.shelf?.arrive(fresh); if (!app.inXR && camera.aspect > 0.8) lookTo = [-1.12, -0.42];
+}
+function sound() { audio.ambience(app.dest.group, built?.pulse, app.dest.scene.wind); }
+const waiting = []; const frame = () => new Promise((r) => waiting.push(r));
+
+/** Put the object where it belongs and ease towards the chosen distance. */
+function place(dt) {
+  if (!built) return; if (built.fixed) { world.position.set(0, 0, 0); world.updateMatrixWorld(true); return; }
+  dist += (distTo - dist) * (dt ? Math.min(1, dt * 1.6) : 0);
+  world.position.set(0, eyeY, -dist * built.radius); world.updateMatrixWorld(true);
+}
+/** Turn the person's space, never the scene, so that they face the view. */
+function turnRig(angle) {
+  camera.updateWorldMatrix(true, false); const before = camera.getWorldPosition(new THREE.Vector3()); rig.rotation.y += angle; rig.updateMatrixWorld(true); const after = camera.getWorldPosition(new THREE.Vector3()); rig.position.x += before.x - after.x; rig.position.z += before.z - after.z; rig.updateMatrixWorld(true);
+}
+function recenter(force) {
+  if (!app.inXR) return; camera.getWorldDirection(fwd); const off = Math.atan2(fwd.x, -fwd.z);
+  if (force || Math.abs(off) > 0.6) turnRig(off);
+  if (force) { camera.getWorldPosition(head); rig.position.x -= head.x; rig.position.z -= head.z; rig.updateMatrixWorld(true); }
+  camera.getWorldPosition(head); if (head.y > 0.5) setEyes(clamp(head.y, 0.9, 2));
+}
+function setEyes(y) { eyeY = y; ui.setEye(y); built?.setEye?.(y); }
+/** Aboard the ship, the map and the lectern follow you when you sit down or stand up, but not when you just lean. */
+let moved = 0;
+function follow(dt) {
+  const off = clamp(head.y, 0.9, 2) - eyeY; if (head.y < 0.5 || Math.abs(off) < 0.01) moved = 0; else if (moved > 0.7 || Math.abs(off) > 0.15) moved += dt; else moved = 0;
+  if (moved > 0.7) setEyes(eyeY + off * Math.min(1, dt * 3));
+}
+
+// ── interfaces ───────────────────────────────────────────────────────────
+const ui = createVRUI(app, deck); ui.group.visible = false; scene.add(ui.group);
+const xr = createXRInput(renderer, rig, app, ui, markers); scene.add(xr.dots);
+const flat = createFlat(app, canvas, markers);
+function refresh() { if (app.inXR) ui.refresh(); else flat.refresh(); }
+loadThumbs(() => { if (app.inXR) ui.refresh(); });
+
+function fail(message, e) { console.error(message, e); $('error').textContent = message; $('error').hidden = false; }
+
+function begin() { audio.unlock(); app.started = true; document.body.classList.add('playing'); }
+$('explore').onclick = () => { begin(); sound(); audio.fx.press(); if (!app.busy) narrate(null, 0.5); if (app.aboard) unpack(); refresh(); };
+async function enterVR() {
+  audio.unlock(); $('error').hidden = true;
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'layers'] });
+    session.addEventListener('end', leaveVR); renderer.xr.setFoveation(0.5); renderer.xr.setFramebufferScaleFactor(1.1); await renderer.xr.setSession(session);
+    const rates = session.supportedFrameRates; if (rates && [...rates].includes(72)) session.updateTargetFrameRate(72).catch(() => {});
+    begin(); app.inXR = true; app.freshXR = 12; deck.group.visible = ui.group.visible = true; camera.position.set(0, 0, 0); camera.rotation.set(0, 0, 0); if (built) distTo = built.distance;
+    sky.setPixelScale(1.15); sound(); if (!app.busy) narrate(null, 1.6); if (app.aboard) unpack(); ui.refresh(true);
+  } catch (e) { fail(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'VR was blocked. Allow it when the browser asks, and open this page directly rather than inside another page.' : 'VR did not start. Check that the headset is awake, then try again.', e); }
+}
+function leaveVR() {
+  app.inXR = false; deck.group.visible = ui.group.visible = false; xr.reset(); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); setEyes(1.6); resize(); if (built) distTo = built.distance * fit(); shownKey(); refresh();
+}
+function shownKey() { sky.setPixelScale(Math.min(2, devicePixelRatio)); }
+$('vr').onclick = $('b-vr').onclick = enterVR;
+// Browsers usually block VR for a page that sits inside another page, such as a preview.
+const framed = window.self !== window.top; $('send').href = questLink(gameAddress(location.href, framed));
+if (framed) $('novr').textContent = 'This is the on-screen preview. To play in VR, send the game to your Quest. Sound on: the tour is narrated.';
+// Offer to send the game to a headset only where this browser cannot start VR itself.
+const vrHere = (ok) => { document.body.classList.toggle('has-vr', ok); document.body.classList.toggle('no-vr', !ok); };
+if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(vrHere, () => vrHere(false)); else vrHere(false);
+
+function resize() {
+  if (renderer.xr.isPresenting) return; const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, options.has('dpr') ? +options.get('dpr') : phone ? 1.5 : 2)); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = lensAngle(); camera.updateProjectionMatrix(); sky?.setPixelScale(renderer.getPixelRatio()); if (built && !app.busy && !built.fixed) distTo = clamp(distTo, built.near, built.far * fit());
+}
+/** Field of view, top to bottom. Aboard the ship it has to be wide enough for the whole map. */
+function lensAngle() { if (built?.gaze) return clamp(50 * lens, 20, 104); const a = camera.aspect, across = (half) => 2 * THREE.MathUtils.radToDeg(Math.atan(half / a)), base = app.aboard ? (a < 0.8 ? clamp(across(0.40), 58, 82) : Math.max(50, across(0.67))) : a >= 1 ? 50 : 58; return base * (built?.fixed ? lens : 1); }
+addEventListener('resize', resize);
+// Out of graphics memory? Come back to the same place with half-size pictures.
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (quality === 'low') return fail('The graphics chip ran out of memory. Close other tabs, then reload the page.'); options.set('quality', 'low'); options.set('to', app.dest?.id ?? 'ship'); location.search = options.toString(); });
+
+// ── adaptive resolution ──────────────────────────────────────────────────
+// If a scene is too heavy, draw a slightly smaller picture instead of dropping frames.
+let load = 1 / 72, viewScale = 1, lastScale = 0;
+function adapt(dt, xrFrame, now) {
+  load += (dt - load) * 0.03; if (now - lastScale > 1.5) { const target = 1 / 72; if (load > target * 1.12 && viewScale > 0.65) { viewScale = Math.max(0.65, viewScale - 0.1); lastScale = now; } else if (load < target * 1.03 && viewScale < 1 && now - lastScale > 8) { viewScale = Math.min(1, viewScale + 0.05); lastScale = now; } }
+  const pose = xrFrame.getViewerPose?.(renderer.xr.getReferenceSpace()); pose?.views.forEach((v) => v.requestViewportScale?.(viewScale));
+}
+
+// ── main loop ────────────────────────────────────────────────────────────
+let last = 0, aside = 1;
+function tick(ms, xrFrame) {
+  const now = ms / 1000, raw = Math.min(0.5, now - last), dt = Math.min(0.05, Math.max(0.0001, raw)); last = now; shared.time.value += dt;
+  if (app.inXR) { if (app.freshXR && --app.freshXR === 0) recenter(true); if (xrFrame) adapt(raw, xrFrame, now); }
+  else { flat.update(dt); if (built?.gaze && !app.busy && dragging <= 0) { const [yaw, pitch, wide] = built.gaze(); lookTo = [yaw, pitch]; lensTo = wide; } // some scenes guide the view, until you drag
+    if (lookTo) { const k = Math.min(1, dt * 2.2); lookYaw += (lookTo[0] - lookYaw) * k; lookPitch += (lookTo[1] - lookPitch) * k; } camera.position.set(0, 1.6, app.aboard && built?.holo ? (camera.aspect < 0.8 ? 0.35 : 0.25) : 0);
+    if (Math.abs(lensTo - lens) > 1e-3) { lens += (lensTo - lens) * Math.min(1, dt * 8); camera.fov = lensAngle(); camera.updateProjectionMatrix(); }
+    // Before the tour starts, slide the view aside to leave room for the title.
+    const wide = camera.aspect > 1.2; aside += ((app.started ? 0 : 1) - aside) * Math.min(1, dt * 1.6); const tip = built?.holo ? (wide ? 0.05 : 0.15) : 0; camera.rotation.set(lookPitch + tip - (wide ? 0 : 0.13 * aside), lookYaw + (wide ? 0.24 * aside : 0), 0, 'YXZ'); camera.updateMatrixWorld(true); }
+  camera.getWorldPosition(head);
+  jump.update(dt, head); built?.warp?.(app.dest.color, jump.rush); if (built) {
+    if (built.starlight) sky.set(built.starlight());
+    dragging -= dt; if (dragging < 0 && !built.fixed) { const f = Math.exp(-dt * 2.6); applyTurn(yawVel * dt, pitchVel * dt); yawVel *= f; pitchVel *= f; }
+    if (Math.abs(faceBy) > 1e-3) { const step = faceBy * Math.min(1, dt * 2.4); built.spin.rotation.y += step; faceBy -= step; }
+    if (Math.abs(tipBy) > 1e-3) { const step = tipBy * Math.min(1, dt * 2.4); applyTurn(0, step); tipBy -= step; }
+    place(dt); built.update(app.active && !app.scanning ? dt * 0.25 : dt, camera);
+  }
+  const small = app.inXR ? 0.021 : 13 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700), letter = app.inXR ? 0.026 : 17 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700);
+  markers.update(dt, head, app.started && !clean && !app.busy && !app.mapOpen, small, letter, app.inXR ? null : camera);
+  if (app.inXR) { if (app.aboard && !app.freshXR) follow(dt); xr.update(dt, head, ms); ui.update(dt); }
+  audio.tickVoice(); if (hintTime > 0 && (hintTime -= dt) <= 0 && !app.line && !app.busy) suggest();
+  renderer.render(scene, camera); waiting.splice(0).forEach((r) => r());
+}
+
+// ── go ───────────────────────────────────────────────────────────────────
+(async () => {
+  try {
+    [sky] = await Promise.all([createSky(), audio.loadCaptions(), document.fonts?.load('500 40px Jost').catch(() => {}), document.fonts?.load('400 40px Jost').catch(() => {})]);
+    scene.add(sky.group); resize(); renderer.setAnimationLoop(tick); await travel(BY_ID[options.get('to')] ?? SHIP, { quick: true }); document.body.classList.add('ready');
+  } catch (e) { fail('The tour could not load its files. Reload the page to try again.', e); }
+})();
