@@ -43,7 +43,7 @@ const deck = createDeck(), jump = createJump(), markers = createMarkers(); scene
 const head = new THREE.Vector3(0, 1.6, 0), fwd = new THREE.Vector3();
 
 // ── state and actions shared by the headset and the page ─────────────────
-let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, compared = false, sharp = 1, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, wantNext = null, hintTime = 0;
+let built = null, sky = null, eyeY = 1.6, dist = 2, distTo = 2, lens = 1, lensTo = 1, toured = false, compared = false, sharp = 1, yawVel = 0, pitchVel = 0, dragging = 0, faceBy = 0, tipBy = 0, spin0 = 0, lookYaw = 0, lookPitch = 0, lookTo = null, watchFrom = null, tip = 0, wantNext = null, hintTime = 0;
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 const inside = (d) => d === SHIP || d === ROOM;
 const pitchNode = () => (built.ownSky ? built.spin : built.group);
@@ -70,7 +70,8 @@ const app = {
   note(title, sub, seconds, low = false) { if (clean) return; if (app.inXR) ui.note(title, sub, seconds, low); else flat.note(title, sub, seconds); },
   hush() { ui.hush(); flat.hush(); },
   /** On a screen, keep something that is flying away in view. */
-  watch(p) { if (app.inXR || dragging > 0) return; const n = tmpV.copy(p).project(camera), front = tmpV2.copy(p).applyMatrix4(camera.matrixWorldInverse).z < 0; if (front && Math.abs(n.x) < 0.7 && n.y < 0.62 && n.y > -0.2) return; tmpV2.copy(p).sub(head).normalize(); const yaw = Math.atan2(-tmpV2.x, -tmpV2.z), near = lookYaw + Math.atan2(Math.sin(yaw - lookYaw), Math.cos(yaw - lookYaw)); lookTo = [near, clamp(tmpV2.y < 0 ? Math.asin(tmpV2.y) : Math.asin(tmpV2.y) * 0.8, -1.2, 0.9)]; },
+  /** On a screen, follow something that falls out of view; with nothing to follow, look back to where you were looking. */
+  watch(p) { if (app.inXR) return; if (dragging > 0) { watchFrom = null; return; } if (!p) { if (watchFrom) lookTo = watchFrom; watchFrom = null; return; } const n = tmpV.copy(p).project(camera), front = tmpV2.copy(p).applyMatrix4(camera.matrixWorldInverse).z < 0; if (front && Math.abs(n.x) < 0.7 && n.y < 0.62 && n.y > -0.2) return; tmpV2.copy(p).sub(head).normalize(); const yaw = Math.atan2(-tmpV2.x, -tmpV2.z), near = lookYaw + Math.atan2(Math.sin(yaw - lookYaw), Math.cos(yaw - lookYaw)); watchFrom ??= [lookYaw, lookPitch]; lookTo = [near, clamp(tmpV2.y < 0 ? Math.asin(tmpV2.y) : Math.asin(tmpV2.y) * 0.8, -1.2, 0.9)]; },
   /** The last words of a trip that ends by itself, and then the way back. */
   finish(id, lines) { const at = app.dest; audio.speak(id, lines, (line) => { app.line = line; refresh(); }, () => { if (app.dest === at && !app.busy) travel(at.base); }); refresh(); },
   board() { if (!app.aboard) travel(SHIP); },
@@ -161,15 +162,18 @@ function toast(line) { if (app.inXR) ui.toast(line); else flat.toast(line); }
 // ── travelling ───────────────────────────────────────────────────────────
 /** What is under your feet. Changing it needs a moment of darkness; changing the view does not. */
 const footing = (d) => (!d ? null : inside(d) ? d.id : d.landing && !d.scene.drift ? d.id : 'deck');
-function drop(b) { world.remove(b.group); disposeTree(b.group); b.dispose?.(); }
+function drop(b) { swoop = null; world.remove(b.group); disposeTree(b.group); b.dispose?.(); }
 
 async function travel(dest, { quick = false } = {}) {
   if (!dest) return; if (app.busy && app.dest) { wantNext = dest; return; }
-  const from = app.dest, step = footing(from) !== footing(dest);
-  clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); app.hush(); const door = inside(from) && inside(dest); // from one room of the ship to the other there is no jump, only a door
-  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.jump(); audio.prepareMusic(dest.group); jump.close(dest.color, dest.landing && dest.base === from ? 1 : from?.landing && from.base === dest ? -1 : 0); }
+  const from = app.dest, door = inside(from) && inside(dest), step = app.inXR ? footing(from) !== footing(dest) : !from || door || dest === ROOM; // from one room of the ship to the other there is no jump, only a door
+  const down = dest.landing && dest.base === from, up = from?.landing && from.base === dest, trip = !down && !up && from && (dest.base === from || from.base === dest); // down to the ground, up again, or to another moment at the same place
+  const fly = !app.inXR && !quick && from && inside(from) !== inside(dest) && (from === SHIP || dest === SHIP); // on a screen you fly out through the windscreen, and back in
+  clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); app.hush();
+  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.jump(); audio.prepareMusic(dest.group); jump.outside(from === SHIP || !!fly); jump.close(dest.color, down ? 1 : up ? -1 : 0, !!(dest.landing ? dest : from)?.scene.wind, !!trip); if (down) approach(dest); }
   if (!from) jump.dim(true, true); const began = performance.now(); if (from) refresh(); if (from === ROOM) compared = true;
   while (!(door ? jump.dark : jump.covered)) await frame();
+  if (!app.inXR && from && !door) { watchFrom = null; lookTo = [aim(dest), 0]; } // face the way you will look when you arrive
   // The ship stays around you, with the stars rushing past its windows, until the next place is ready.
   let old = from === SHIP && !door ? built : null; if (old) old.leave(); else if (built) { drop(built); built = null; }
   disposeTree(backdrop); backdrop.clear(); markers.clear(); app.dest = dest;
@@ -179,23 +183,28 @@ async function travel(dest, { quick = false } = {}) {
     sky.group.rotation.set(...((dest.base ?? dest).id === 'sgra' ? [0, 0, 0] : dest.id === 'm87' ? [1.45, 0.6, 0.3] : [0.35, 0.9, 0.55])); sky.group.updateMatrixWorld(true);
     const b = await BUILD[dest.scene.type](dest, { app, backdrop, skyMatrix: sky.group.matrixWorld, starrySky: () => loadTexture('sky_stars') });
     await renderer.compileAsync(b.group, camera, scene); audio.preload(known(dest) ? `${dest.id}-again` : dest.id); for (const t of dest.trips ?? []) audio.preload(t.id);
-    if (!quick) await wait(Math.max(0, (door ? 700 : step ? 1900 : 2100) - (performance.now() - began)));
-    if (step && from) { jump.dim(true); while (!jump.dark) await frame(); }
+    if (!quick) await wait(Math.max(0, (door ? 700 : trip ? 900 : step ? 1900 : 2100) - (performance.now() - began)));
+    if (down) { jump.slow(); await wait(450); }
+    if (old && fly) await glide(old, 0, 5.2, 0.8, (t) => t ** 2.2);
+    if (step && from && !fly) { jump.dim(true, false, !app.inXR); while (!jump.dark) await frame(); }
     if (old) { drop(old); old = null; }
-    const on = footing(dest); deck.floor(on === 'deck', inside(dest)); jump.outside(on === 'ship'); jump.ground(on !== 'ship' && on !== 'deck'); lens = lensTo = 1;
-    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; dist = b.distance * 1.5; distTo = b.distance * fit(); yawVel = pitchVel = faceBy = tipBy = 0; lookYaw = !app.inXR && dest.landing ? (camera.aspect < 0.8 ? 0.5 : 0.30) : 0; lookPitch = 0; lookTo = null; if (b.start && !app.inXR) [lookYaw, lookPitch] = b.start; // on a screen, start with the ship in view
-    resize(); markers.set(dest, b); recenter(); place(0); scene.updateMatrixWorld(true);
+    const on = footing(dest); deck.floor(on === 'deck', inside(dest)); jump.outside(on === 'ship' || !!fly); jump.ground(on !== 'ship' && on !== 'deck'); lens = lensTo = (!app.inXR && b.gaze?.()[2]) || 1;
+    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; distTo = b.distance * fit(); arrive(b, up, trip); yawVel = pitchVel = faceBy = tipBy = 0; watchFrom = null; lookYaw = app.inXR ? 0 : aim(dest); lookPitch = 0; lookTo = null; if (b.start && !app.inXR) [lookYaw, lookPitch] = b.start; // on a screen, start with the ship in view
+    { const was = camera.fov; resize(); if (!app.inXR && from && !door) { camera.fov = was; camera.updateProjectionMatrix(); } } // the view widens or narrows bit by bit
+    if (fly && dest === SHIP) b.group.position.z = 5.2;
+    markers.set(dest, b); recenter(); place(0); scene.updateMatrixWorld(true);
     const type = dest.scene.type, s = b.sunDir?.toArray() ?? dest.scene.sunFrom ?? [-0.8, 0.34, 0.62]; deck.light(type === 'surface' && dest.scene.sun ? new THREE.Color(...dest.scene.sun) : type === 'planet' && !dest.scene.redSun ? '#fff3e0' : dest.color, type === 'planet' || type === 'surface' ? s : [0, type === 'ship' ? 1 : 0.4, type === 'ship' ? 0.6 : -1]);
     await renderer.compileAsync(scene, camera);
     for (let i = 0; i < 4; i++) await frame();                    // first draws upload geometry; do it behind the veil
-    if (step) { ui.settle(); jump.dim(false); if (!quick) await wait(450); }
+    if (fly && dest === SHIP) await glide(b, 5.2, 0, 1.1, (t) => 1 - (1 - t) ** 3);
+    if (step) { ui.settle(); jump.dim(false); if (!quick && !fly) await wait(app.inXR ? 450 : 120); }
   } catch (e) {
     jump.dim(false); if (old) app.dest = from; else if (dest.base || dest === ROOM) { wantNext ??= dest.base ?? SHIP; lostWay = true; }     // still aboard, with the map; or back up to orbit, or through the door
     const what = dest === SHIP ? 'the ship' : dest === ROOM ? 'the size room' : dest.landing ? `the landing on ${dest.name.split(',')[0]}` : dest.name; if (app.inXR) toast(`Could not load ${what}`);
     fail(`Could not load ${what}. Check the connection, then ${dest.base || dest === ROOM ? 'try again' : 'choose another place from the star map'}.`, e);
   }
   if (wantNext && wantNext !== dest) { const n = wantNext; wantNext = null; app.busy = false; return travel(n); } wantNext = null;
-  app.busy = false; jump.open(); sound();
+  app.busy = false; jump.open(); if (swoop) swoop.go = true; sound();
   const at = app.dest; if (built?.id !== at.id) { refresh(); return; } if (!lostWay) $('error').hidden = true; lostWay = false; if (!inside(at)) toured = true;
   if (at.base) { if (!progress.been(at)) { progress.go(at); if (app.started && at.landing) toast(`${progress.landings} of ${TOTAL_LANDINGS} landings made`); } } else if (!inside(at)) progress.visit(at);
   built?.refresh?.(); if (at === SHIP) unpack();
@@ -209,11 +218,27 @@ function unpack() {
 function sound() { audio.ambience(app.dest.group, built?.pulse, app.dest.scene.wind); }
 const waiting = []; const frame = () => new Promise((r) => waiting.push(r));
 
+/** Which way a screen faces on arrival: a little to the left on the ground, where the ship stands. */
+const aim = (dest) => (dest.landing ? (camera.aspect < 0.8 ? 0.5 : 0.30) : 0);
+/** Slide the ship past you, or around you. */
+let sliding = null;
+function glide(b, from, to, secs, ease) { return new Promise((done) => { sliding = { b, from, to, secs, ease, t: 0, done }; }); }
+
+// ── coming and going ─────────────────────────────────────────────────────
+// A world rushes toward you out of a jump and slows to a stop, comes up at you before a landing, and falls away when you leave it again.
+let swoop = null;
+/** Start far off, or right above the ground, and wait there until the curtain opens. Around black holes the light is only worked out up to a certain distance. */
+function arrive(b, up, same) { if (same) { swoop = null; dist = distTo; return; } const from = up ? Math.max(1.12, b.near * 0.7) : distTo * (b.ownSky || b.limit ? 1.5 : app.inXR ? 1.9 : 4.5); swoop = b.fixed ? null : { from, t: 0, secs: up ? 3 : 2.4, go: false, ease: (t) => 1 - (1 - t) ** 3 }; dist = from; }
+/** Dive toward the world you are about to land on, or toward its moon. */
+function approach(dest) { if (!built || built.fixed) return; const moon = built.moons?.[dest.key] ?? null; if (moon && app.inXR) return; if (moon) jump.ground(true); swoop = { from: dist, to: moon ? dist : 1.10, moon, t: 0, secs: 1.45, go: true, hold: true, ease: (t) => t * t }; }
 /** Put the object where it belongs and ease towards the chosen distance. */
 function place(dt) {
   if (!built) return; if (built.fixed) { world.position.set(0, 0, 0); world.updateMatrixWorld(true); return; }
-  dist += (distTo - dist) * (dt ? Math.min(1, dt * 1.6) : 0);
+  if (swoop) { const s = swoop; if (s.go) s.t = Math.min(1, s.t + dt / s.secs); dist = s.from * ((s.to ?? distTo) / s.from) ** s.ease(s.t); } else dist += (distTo - dist) * (dt ? Math.min(1, dt * 1.6) : 0);
   world.position.set(0, eyeY, -dist * built.radius); world.updateMatrixWorld(true);
+  if (swoop?.moon) { const { moon } = swoop, r = moon.geometry.parameters.radius, e = swoop.t * (0.6 + 0.4 * swoop.t); moon.getWorldPosition(tmpV); const far = tmpV.distanceTo(head), k = (1 - (r * 1.5 / far) ** e) / (1 - r * 1.5 / far); tmpV2.set(0, eyeY, -r * 1.5).sub(tmpV); world.position.addScaledVector(tmpV2, k); // so that it grows at a steady pace
+    world.updateMatrixWorld(true); }
+  if (swoop?.t === 1 && !swoop.hold) swoop = null;
 }
 /** Turn the person's space, never the scene, so that they face the view. */
 function turnRig(angle) {
@@ -271,7 +296,7 @@ function resize() {
   renderer.setPixelRatio(options.has('dpr') ? Math.min(devicePixelRatio, +options.get('dpr')) : Math.min(devicePixelRatio, phone ? 1.5 : 2) * sharp); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = lensAngle(); camera.updateProjectionMatrix(); sky?.setPixelScale(renderer.getPixelRatio()); if (built && !app.busy && !built.fixed) distTo = clamp(distTo, built.near, built.far * fit());
 }
 /** Field of view, top to bottom. Aboard the ship it has to be wide enough for the whole map. */
-function lensAngle() { if (built?.gaze) return clamp(50 * lens, 20, 104); const a = camera.aspect, across = (half) => 2 * THREE.MathUtils.radToDeg(Math.atan(half / a)), base = app.aboard ? (a < 0.8 ? clamp(across(0.40), 58, 82) : Math.max(50, across(0.67))) : built?.wide && a >= 1 ? 58 : a >= 1 ? 50 : 58; return base * (built?.fixed ? lens : 1); }
+function lensAngle() { if (built?.gaze) return clamp(50 * lens, 20, 104); const a = camera.aspect, across = (half) => 2 * THREE.MathUtils.radToDeg(Math.atan(half / a)), base = built?.holo ? (a < 0.8 ? clamp(across(0.40), 58, 82) : Math.max(50, across(0.67))) : built?.wide && a >= 1 ? 58 : a >= 1 ? 50 : 58; return base * (built?.fixed ? lens : 1); }
 addEventListener('resize', resize);
 // Out of graphics memory? Come back to the same place with half-size pictures.
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (quality === 'low') return fail(`The graphics chip ran out of memory. ${desktop ? 'Close other programs, then start the game again.' : 'Close other tabs, then reload the page.'}`); options.set('quality', 'low'); options.set('to', app.dest?.id ?? 'ship'); location.search = options.toString(); });
@@ -305,17 +330,19 @@ function tick(ms, xrFrame) {
   const now = ms / 1000, raw = Math.min(0.5, now - last), dt = Math.min(0.05, Math.max(0.0001, raw)); last = now; shared.time.value += dt;
   if (app.inXR) { if (app.freshXR && --app.freshXR === 0) recenter(true); if (xrFrame) adapt(raw, xrFrame, now); }
   else { steady(raw); flat.update(dt); if (built?.gaze && !app.busy && dragging <= 0) { const [yaw, pitch, wide] = built.gaze(); lookTo = [yaw, pitch]; lensTo = wide; } // some scenes guide the view, until you drag
-    if (lookTo) { const k = Math.min(1, dt * 2.2); lookYaw += (lookTo[0] - lookYaw) * k; lookPitch += (lookTo[1] - lookPitch) * k; } camera.position.set(0, 1.6, app.aboard && built?.holo ? (camera.aspect < 0.8 ? 0.35 : 0.25) : 0);
-    if (Math.abs(lensTo - lens) > 1e-3) { lens += (lensTo - lens) * Math.min(1, dt * 8); camera.fov = lensAngle(); camera.updateProjectionMatrix(); }
+    if (lookTo) { const k = Math.min(1, dt * 2.2); lookYaw += (lookTo[0] - lookYaw) * k; lookPitch += (lookTo[1] - lookPitch) * k; } camera.position.set(0, 1.6, built?.holo ? (camera.aspect < 0.8 ? 0.35 : 0.25) : 0);
+    if (Math.abs(lensTo - lens) > 1e-3) { lens += (lensTo - lens) * Math.min(1, dt * 8); if (Math.abs(lensTo - lens) <= 1e-3) lens = lensTo; }
+    const angle = lensAngle(); if (Math.abs(angle - camera.fov) > 0.01) { camera.fov += (angle - camera.fov) * (Math.abs(angle - camera.fov) < 0.1 ? 1 : Math.min(1, dt * 7)); camera.updateProjectionMatrix(); }
+    if (sliding) { const s = sliding; s.t = Math.min(1, s.t + dt / s.secs); s.b.group.position.z = s.from + (s.to - s.from) * s.ease(s.t); if (s.t === 1) { sliding = null; s.done(); } }
     // Before the tour starts, slide the view aside to leave room for the title.
-    const wide = camera.aspect > 1.2; aside += ((app.started ? 0 : 1) - aside) * Math.min(1, dt * 1.6); const tip = built?.holo ? (wide ? 0.05 : 0.15) : 0; camera.rotation.set(lookPitch + tip - (wide ? 0 : 0.13 * aside), lookYaw + (wide ? 0.24 * aside : 0), 0, 'YXZ'); camera.updateMatrixWorld(true); }
+    const wide = camera.aspect > 1.2; aside += ((app.started ? 0 : 1) - aside) * Math.min(1, dt * 1.6); tip += ((built?.holo ? (wide ? 0.05 : 0.15) : 0) - tip) * (app.busy ? Math.min(1, dt * 4) : 1); camera.rotation.set(lookPitch + tip - (wide ? 0 : 0.13 * aside), lookYaw + (wide ? 0.24 * aside : 0), 0, 'YXZ'); camera.updateMatrixWorld(true); }
   camera.getWorldPosition(head);
   jump.update(dt, head); built?.warp?.(app.dest.color, jump.rush); if (built) {
     if (built.starlight) sky.set(built.starlight());
     dragging -= dt; if (dragging < 0 && !built.fixed) { const f = Math.exp(-dt * 2.6); applyTurn(yawVel * dt, pitchVel * dt); yawVel *= f; pitchVel *= f; }
     if (Math.abs(faceBy) > 1e-3) { const step = faceBy * Math.min(1, dt * 2.4); built.spin.rotation.y += step; faceBy -= step; }
     if (Math.abs(tipBy) > 1e-3) { const step = tipBy * Math.min(1, dt * 2.4); applyTurn(0, step); tipBy -= step; }
-    place(dt); built.update(app.active && !app.scanning ? dt * 0.25 : dt, camera);
+    place(dt); built.update(app.active && !app.scanning ? dt * 0.25 : dt, camera, dt); // things calm down while the narrator explains
   }
   const small = app.inXR ? 0.021 : 13 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700), letter = app.inXR ? 0.026 : 17 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700);
   markers.update(dt, head, app.started && !clean && !app.busy && !app.mapOpen, small, letter, app.inXR ? null : camera);

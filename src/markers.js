@@ -42,7 +42,7 @@ export function createMarkers() {
     const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
     label.renderOrder = 250;
     group.add(ring, label);
-    return { scan, dest, ring, label, u, pos: new THREE.Vector3(), seen: false, sweeping: 0, labelWidth: (g.measureText(scan.name).width + 28) / FONT_PX, reach: 0, angle: 0.03 };
+    return { scan, dest, ring, label, u, pos: new THREE.Vector3(), seen: false, sweeping: 0, flip: false, turn: 1, labelWidth: (g.measureText(scan.name).width + 28) / FONT_PX, reach: 0, angle: 0.03 };
   }
 
   function clear() {
@@ -91,8 +91,10 @@ export function createMarkers() {
         m.angle = r;
         m.ring.position.copy(m.pos); if (flatCamera) m.ring.quaternion.copy(flatCamera.quaternion); else m.ring.lookAt(eye); m.ring.scale.setScalar(dist * r * RING_PAD);
         d.set(1, 0, 0).applyQuaternion(m.ring.quaternion);
-        // Names sit to the right of the ring, or to its left near the right-hand panel.
-        const flip = flatCamera ? b.copy(m.pos).project(flatCamera).x > 0.36 && b.z < 1 : a.x > 0.40;
+        // Names sit to the right of the ring, or to its left near the right-hand panel. A name fades out, and in again on its new side.
+        const over = flatCamera ? (b.copy(m.pos).project(flatCamera).z < 1 ? b.x - 0.36 : -1) : a.x - 0.40, want = over > (m.flip ? -0.07 : 0.03);
+        if (m.u.fade.value < 0.1) { m.flip = over > 0; m.turn = 1; } else if (want !== m.flip) { m.turn -= dt * 6; if (m.turn <= 0) { m.turn = 0; m.flip = want; } } else m.turn = Math.min(1, m.turn + dt * 6);
+        const flip = m.flip; m.label.material.opacity *= m.turn;
         m.label.position.copy(m.pos).addScaledVector(d, dist * (flip ? -(r * 1.25 + m.labelWidth * text) : r * 1.25)); m.label.quaternion.copy(m.ring.quaternion); m.label.scale.setScalar(dist * text);
         m.textAngle = text;
       }
