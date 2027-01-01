@@ -167,7 +167,7 @@ async function travel(dest, { quick = false } = {}) {
   if (!dest) return; if (app.busy && app.dest) { wantNext = dest; return; }
   const from = app.dest, step = footing(from) !== footing(dest);
   clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); app.hush(); const door = inside(from) && inside(dest); // from one room of the ship to the other there is no jump, only a door
-  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.jump(); jump.close(dest.color, dest.landing && dest.base === from ? 1 : from?.landing && from.base === dest ? -1 : 0); }
+  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.jump(); audio.prepareMusic(dest.group); jump.close(dest.color, dest.landing && dest.base === from ? 1 : from?.landing && from.base === dest ? -1 : 0); }
   if (!from) jump.dim(true, true); const began = performance.now(); if (from) refresh(); if (from === ROOM) compared = true;
   while (!(door ? jump.dark : jump.covered)) await frame();
   // The ship stays around you, with the stars rushing past its windows, until the next place is ready.

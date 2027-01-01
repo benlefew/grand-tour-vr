@@ -1,5 +1,5 @@
-// Voiceover playback with captions, plus sound made on the fly: the music (music.js), wind,
-// interface clicks and the jump. Nothing here needs an audio file but the voice.
+// Voiceover playback with captions, the music (music.js), and sound made on the fly: wind,
+// interface clicks and the jump.
 import { progress } from './progress.js';
 import { createPlayer } from './music.js';
 
@@ -13,13 +13,15 @@ export function unlock() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     const limiter = ctx.createDynamicsCompressor(); limiter.connect(ctx.destination);
-    master = gain(1, limiter); voiceBus = gain(1, master); padBus = gain(progress.music ? 0.5 : 0, master); fxBus = gain(0.5, master); music = createPlayer(ctx, padBus);
+    master = gain(1, limiter); voiceBus = gain(1, master); padBus = gain(level(), master); fxBus = gain(0.5, master); music = createPlayer(ctx, padBus);
   }
   clearTimeout(nap); ramp(master.gain, 1, 0.1); if (ctx.state === 'suspended') ctx.resume();
 }
 /** Fade out and stop, until the next `unlock`. */
 export function sleep() { if (!ctx) return; ramp(master.gain, 0, 0.15); clearTimeout(nap); nap = setTimeout(() => ctx.suspend(), 5000); }
 function gain(v, to) { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; }
+/** How loud the music is now: full, or well under the narrator's voice. */
+const level = () => (!progress.music ? 0 : current && !current.held ? 0.17 : 0.62);
 const ramp = (p, v, t) => { p.cancelScheduledValues(ctx.currentTime); p.setTargetAtTime(v, ctx.currentTime, t); };
 
 async function clip(id) {
@@ -44,7 +46,7 @@ export async function speak(id, lines, onLine, onEnd) {
     if (mine !== token) return;
     const src = ctx.createBufferSource(); src.buffer = buf; src.connect(voiceBus);
     started.src = src; started.t0 = ctx.currentTime; started.length = buf.duration; started.buf = buf;
-    src.start(); if (pad) ramp(padBus.gain, progress.music ? 0.2 : 0, 0.4);
+    src.start(); if (pad) ramp(padBus.gain, level(), 0.4);
   } catch (e) {
     // No sound? Still show the words, at reading speed.
     if (mine !== token) return;
@@ -57,7 +59,7 @@ export function stopVoice() {
   if (!current) return;
   try { current.src?.stop(); } catch { /* already finished */ }
   current.onLine?.(null); current = null;
-  if (ctx) ramp(padBus.gain, progress.music ? 0.5 : 0, 0.8);
+  if (ctx) ramp(padBus.gain, level(), 1.1);
 }
 export function togglePause() {
   if (!current) return false;
@@ -88,10 +90,12 @@ export function tickVoice() {
   if (t > c.length + 0.4) { const end = c.onEnd; stopVoice(); end?.(); }
 }
 
-export function setMusic(on) { progress.music = on; if (ctx) ramp(padBus.gain, on ? (current ? 0.2 : 0.5) : 0, 0.3); }
+export function setMusic(on) { progress.music = on; if (ctx) ramp(padBus.gain, level(), 0.3); }
 
-/** Which piece is playing. The tests ask. */
-export const musicKind = () => music?.kind ?? null;
+/** Which piece is playing, and where it is. The tests ask. */
+export const musicKind = () => music?.kind ?? null, musicAt = () => music?.at ?? null;
+/** Fetch the music of a kind of place before you get there. */
+export const prepareMusic = (kind) => music?.prepare(kind);
 
 // ── ambience ─────────────────────────────────────────────────────────────
 /** `air` is the sound of a place with weather, or of the ship: [loudness, pitch, swells per second]. */

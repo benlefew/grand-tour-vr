@@ -27,5 +27,8 @@ Exoplanets, star surfaces, Venus's clouds, Titan, the ship, the souvenirs, the s
 
 - [three.js](https://threejs.org), MIT License (`vendor/three/LICENSE`)
 - Narration spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a synthetic voice, Apache License 2.0
-- The music was written for this game and is played live by its own code (`src/music.js`)
+- The music was written for this game and is played on recordings of real instruments:
+  - piano: [Salamander Grand Piano](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), filtered and mixed
+  - violins, cellos, horns, trombones and drums: [VSCO 2 Community Edition](https://vis.versilstudios.com/vsco-community.html) by Versilian Studios, CC0
+  - choir, harp, celesta, woodwinds, basses and organ: MuseScore General, MIT License, © S. Christian Collins, Frank Wen, Michael Cowgill and others
 - [Jost](https://github.com/indestructible-type/Jost) typeface, SIL Open Font License 1.1 (`assets/fonts/OFL.txt`)
