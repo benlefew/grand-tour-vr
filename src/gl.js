@@ -24,7 +24,7 @@ export async function loadBytes(name) {
 }
 
 /** Load assets/tex/<name>. Small screens get the half-size copy in tex/lo. */
-export async function loadTexture(name, { srgb = true, wrap = true, mips = true, ext = 'jpg' } = {}) {
+export async function loadTexture(name, { srgb = true, wrap = true, tile = false, mips = true, ext = 'jpg' } = {}) {
   const dir = tier === 'high' ? 'assets/tex/' : 'assets/tex/lo/';
   const res = await fetch(`${dir}${name}.${ext}`);
   if (!res.ok) throw new Error(`${name}.${ext}: HTTP ${res.status}`);
@@ -35,6 +35,7 @@ export async function loadTexture(name, { srgb = true, wrap = true, mips = true,
   t.flipY = false;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.wrapS = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  if (tile) t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   t.generateMipmaps = mips;
   t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;

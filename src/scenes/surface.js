@@ -7,6 +7,7 @@ import { sunGlare, skyWorld } from './planet.js';
 import { loadHull } from '../ship.js';
 import { createRocks, createProbe, groundOf } from '../rocks.js';
 import { fx, ready } from '../audio.js';
+import { createLava, loadCrust, LAVA, BOX } from '../lava.js';
 
 const FEET = 1.25, EYE = 1.6, FAR = 1500; // the first two match tools/surface/render.cpp
 
@@ -28,29 +29,39 @@ function landMesh(l) {
 }
 
 export async function buildSurface(place, ctx) {
-  const s = place.scene, name = place.key, more = s.air?.bolts ? 'flash' : s.air?.race ? 'wind' : null, [l, map, envPic, extra] = await Promise.all([loadLand(name), loadTexture(`land_${name}`, { ext: 'webp' }), loadTexture(`land_${name}_env`), more ? loadTexture(`land_${name}_${more}`, { ext: 'webp' }) : null]);
-  const group = new THREE.Group(), clouds = !l.rows, airless = l.line.length > 0, [shipX, shipZ, shipTurn, shipUp = 0.4] = s.ship; let bob = null, sky = null;
+  const s = place.scene, name = place.key, more = s.air?.bolts ? 'flash' : s.air?.race ? 'wind' : s.lava ? 'lake' : null, [l, map, envPic, extra, crust] = await Promise.all([loadLand(name), loadTexture(`land_${name}`, { ext: 'webp' }), loadTexture(`land_${name}_env`), more ? loadTexture(`land_${name}_${more}`, { ext: 'webp', srgb: !s.lava, wrap: !s.lava }) : null, s.lava ? loadCrust() : null]);
+  const group = new THREE.Group(), clouds = !l.rows, airless = l.line.length > 0, [shipX, shipZ, shipTurn, shipUp = 0.4] = s.ship; let bob = null, sky = null, lava = null;
   if (clouds) {
     sky = cloudSky(map, s.air, l.sun, extra); group.add(sky.mesh); if (s.air.needles) group.add(needles(s.air)); if (s.air.glitter) group.add(glitter(s.air.glitter, l.sun));
   } else {
-    const u = { map: { value: map }, sea: { value: s.waves ?? 0 }, lava: { value: s.lava ?? 0 } }, defines = {};
+    const u = { map: { value: map }, sea: { value: s.waves ?? 0 }, top: { value: l.top } }, defines = {};
     if (airless) { // Leave out everything above the skyline, so that the real stars show.
       const f = new Float32Array(l.line.length); l.line.forEach((v, i) => { f[i] = (v / 65535) * 180 / (l.top + 90); }); const t = new THREE.DataTexture(f, f.length, 1, THREE.RedFormat, THREE.FloatType); t.needsUpdate = true; u.skyline = { value: t }; defines.AIRLESS = 1;
     }
+    if (s.lava) { lava = createLava(extra, crust); const tall = l.top + 90; lava.uniforms.box.value = new THREE.Vector4(BOX[0] / 360 + 0.5, (BOX[1] + 90) / tall, BOX[2] / 360, BOX[3] / tall); Object.assign(u, lava.uniforms); defines.LAVA = 1; group.add(lava.drops); }
     const m = new THREE.Mesh(landMesh(l), shader({
       defines, uniforms: u, transparent: airless, side: THREE.DoubleSide,
-      vertexShader: 'attribute float wet; varying vec2 vUv; varying float vWet, vD; void main(){ vUv = uv; vWet = wet; vec4 p = modelViewMatrix * vec4(position, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
-      fragmentShader: `uniform sampler2D map; uniform float sea, lava; varying vec2 vUv; varying float vWet, vD;
+      vertexShader: 'attribute float wet; centroid varying vec3 vP; varying vec3 vEye; varying vec4 vRay; varying float vWet; void main(){ vP = position; vWet = wet; vEye = -(transpose(mat3(modelViewMatrix)) * modelViewMatrix[3].xyz); vec4 p = modelViewMatrix * vec4(position, 1.0); vRay = vec4(position - vEye, -p.z); gl_Position = projectionMatrix * p; }',
+      fragmentShader: `uniform sampler2D map; uniform float sea, top; centroid varying vec3 vP; varying vec3 vEye; varying vec4 vRay; varying float vWet;
         #ifdef AIRLESS
           uniform sampler2D skyline;
         #endif
-        void main(){ vec2 uv = vUv; float a = 1.0;
+        #ifdef LAVA
+          ${LAVA}
+        #endif
+        /** Where in the picture a direction is. Worked out here and not at the corners of the mesh, so that an edge in the picture stays sharp where the mesh jumps from near to far. */
+        vec2 spot(vec3 v){ vec3 d = normalize(v); return vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, (degrees(asin(clamp(d.y, -1.0, 1.0))) + 90.0) / (top + 90.0)); }
+        void main(){ float a = 1.0; vec3 v = vRay.xyz * sign(vRay.w); vec2 uv = spot(vP - vec3(0.0, ${EYE.toFixed(1)}, 0.0)), q = spot(v), gx = dFdx(q), gy = dFdy(q); // how fine to draw: from the way you look, which is smooth even at an edge
+          gx.x -= floor(gx.x + 0.5); gy.x -= floor(gy.x + 0.5); // straight behind you the picture starts again
           #ifdef AIRLESS
-            float x = uv.x * 4096.0 - 0.5, i = floor(x), h = mix(texelFetch(skyline, ivec2(int(i + 4096.0) % 4096, 0), 0).r, texelFetch(skyline, ivec2(int(i + 4097.0) % 4096, 0), 0).r, x - i), w = fwidth(uv.y); a = smoothstep(h + w * 0.6, h - w * 0.6, uv.y); if (a < 0.004) discard;
+            float x = uv.x * 4096.0 - 0.5, i = floor(x), h = mix(texelFetch(skyline, ivec2(int(i + 4096.0) % 4096, 0), 0).r, texelFetch(skyline, ivec2(int(i + 4097.0) % 4096, 0), 0).r, x - i), w = abs(gx.y) + abs(gy.y); a = smoothstep(h + w * 0.6, h - w * 0.6, uv.y); if (a < 0.004) discard;
           #endif
           // Water: nudge the picture up and down in slow, flattened ripples.
           float k = vWet * sea; if (k > 0.0) { float far = 1.0 / max(0.02, 0.53 - uv.y); vec2 q = vec2(uv.x * 220.0, far * 3.0); uv.y += k * 0.0011 * (fbm(vec3(q * 0.21, time * 0.06)) + 0.6 * fbm(vec3(q * 0.6 + 3.1, time * 0.10))); uv.x += k * 0.0005 * fbm(vec3(q * 0.3 + 7.7, time * 0.07)); }
-          vec3 c = texture2D(map, uv).rgb; if (lava > 0.0) { float hot = smoothstep(0.25, 0.6, c.r) * smoothstep(0.10, 0.04, c.b / max(c.r, 0.01)); c *= 1.0 + hot * lava * (0.35 * fbm(vec3(uv * vec2(90.0, 45.0), time * 0.05)) + 0.10 * sin(time * 0.7 + uv.x * 300.0)); } // melt breathes and flickers
+          vec3 c = textureGrad(map, uv, gx, gy).rgb;
+          #ifdef LAVA
+            c = lake(c, uv, gx, gy, vEye, v);
+          #endif
           gl_FragColor = vec4(dither(c), a);
           #include <colorspace_fragment>
         }` }));
@@ -84,11 +95,11 @@ export async function buildSurface(place, ctx) {
   const pm = new THREE.PMREMGenerator(ctx.app.renderer); envPic.mapping = THREE.EquirectangularReflectionMapping; envPic.repeat.x = -1; const envRT = pm.fromEquirectangular(envPic); envPic.dispose(); pm.dispose();
   const look = { envMap: envRT.texture, fill: s.fill ?? 1, sun: s.sun ? l.sun : null, light: s.sun?.map((v) => v * s.power) };
   const hull = await loadHull(ctx.app.renderer, { ...look, legs: !clouds, position: [shipX, clouds ? shipUp : l.shipY + FEET, shipZ], turn: shipTurn }); group.add(hull.group); if (clouds) bob = hull.group;
-  const { app } = ctx, things = clouds ? createProbe({ app, place, look }) : createRocks({ app, place, look, sun: look.sun, airless, ground: groundOf(l, EYE), ship: { position: hull.group.position.toArray(), turn: shipTurn } }); group.add(things.group);
+  const { app } = ctx, things = clouds ? createProbe({ app, place, look }) : createRocks({ app, place, look, sun: look.sun, airless, splash: lava?.splash, ground: groundOf(l, EYE), ship: { position: hull.group.position.toArray(), turn: shipTurn } }); group.add(things.group);
 
   return {
-    group, spin: group, fixed: true, solid: false, radius: 1, distance: 1, near: 1, far: 1, clouds, airless, things, sunDir: l.sun, anchor: () => null, anchorParent: () => group, dispose() { envRT.dispose(); hull.dispose(); },
-    update(dt, camera) { things.update(dt, camera); sky?.update(dt); if (bob) { const t = performance.now() / 1000, [up, roll, fast] = s.air.sway; bob.position.y = shipUp + up * (Math.sin(t * fast) + 0.4 * Math.sin(t * fast * 2.3 + 1)); bob.rotation.z = roll * (Math.sin(t * fast * 0.74) + 0.5 * Math.sin(t * fast * 1.9 + 2)); } },
+    group, spin: group, fixed: true, solid: false, radius: 1, distance: 1, near: 1, far: 1, clouds, airless, things, lava, sunDir: l.sun, anchor: () => null, anchorParent: () => group, dispose() { envRT.dispose(); hull.dispose(); },
+    update(dt, camera) { things.update(dt, camera); sky?.update(dt); lava?.update(dt); if (bob) { const t = performance.now() / 1000, [up, roll, fast] = s.air.sway; bob.position.y = shipUp + up * (Math.sin(t * fast) + 0.4 * Math.sin(t * fast * 2.3 + 1)); bob.rotation.z = roll * (Math.sin(t * fast * 0.74) + 0.5 * Math.sin(t * fast * 1.9 + 2)); } },
   };
 }
 

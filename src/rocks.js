@@ -105,7 +105,7 @@ export function handSpeed(track, out) {
 const round = (v) => (v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')), secs = (t) => (t < 60 ? `${t.toFixed(1)} s` : `${Math.floor(t / 60)} min ${Math.round(t % 60)} s`);
 
 /** Rocks for a solid world. `ground` tells the height, `look` lights them, `ship` is something to hit. */
-export function createRocks({ app, place, ground, look, sun, airless, ship }) {
+export function createRocks({ app, place, ground, look, sun, airless, ship, splash }) {
   const w = place.ground, { rock } = w, group = new THREE.Group(), name = place.name.split(',')[0], home = place.base.id === 'earth' && place.key === 'earth', soundSpeed = w.sound, buoy = (w.air ?? 0) / rock.density;
   const mat = placeMaterial(look, { rock, roughness: 1 - (rock.shine ?? 0.05) }), shapes = [1, 2, 3, 4].map((s) => rockShape(s, rock));
   // Where fresh rocks lie: an arc around your feet, and a few farther out where a screen can see them.
@@ -157,7 +157,7 @@ export function createRocks({ app, place, ground, look, sun, airless, ship }) {
     const wet = (place.scene.waves ?? 0) > 0 && ground.wet(r.pos.x, r.pos.z), first = !r.first, e = 0.18; normal.set(ground.height(r.pos.x - e, r.pos.z) - ground.height(r.pos.x + e, r.pos.z), 2 * e, ground.height(r.pos.x, r.pos.z - e) - ground.height(r.pos.x, r.pos.z + e)).normalize(); if (normal.y < 0.5) normal.set(normal.x, 0.6, normal.z).normalize();
     const vn = r.vel.dot(normal), hit = Math.max(0, -vn), lava = place.scene.lava && h < -50; r.hit = hit; r.pos.y = low;
     if (first) { r.first = { time: r.air, far: Math.hypot(r.pos.x - r.start.x, r.pos.z - r.start.z), sea: wet && !home, lava }; if (r === tracked) report(r); }
-    if (hit > 0.5) { if (!lava) puffs.burst(r.pos.x, h, r.pos.z, hit, r.vel, wet); if (soundSpeed) (wet ? fx.splash : fx.thud)(...heard(r)); }
+    if (hit > 0.5) { if (lava) splash?.(r.pos.x, r.pos.z); else puffs.burst(r.pos.x, h, r.pos.z, hit, r.vel, wet); if (soundSpeed) (wet ? fx.splash : fx.thud)(...heard(r)); }
     if (lava || (wet && !home)) { r.mode = 'sink'; r.age = clock; r.vel.multiplyScalar(0.12); return; }
     r.vel.addScaledVector(normal, -vn); const slide = r.vel.length(); r.vel.multiplyScalar(Math.max(0, 1 - (0.35 + (0.9 * hit * 0.4) / Math.max(0.2, slide)))); if (hit > 0.25 + 0.03 * w.g) r.vel.addScaledVector(normal, hit * w.bounce); r.spin *= 0.55;
     if (r.vel.length() < 0.10 + 0.012 * w.g) { r.mode = 'rest'; r.age = clock; r.vel.set(0, 0, 0); }

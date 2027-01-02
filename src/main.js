@@ -75,7 +75,8 @@ const app = {
   watch(p) { if (app.inXR) return; if (dragging > 0) { watchFrom = null; return; } if (!p) { if (watchFrom) lookTo = watchFrom; watchFrom = null; return; } const n = tmpV.copy(p).project(camera), front = tmpV2.copy(p).applyMatrix4(camera.matrixWorldInverse).z < 0; if (front && Math.abs(n.x) < 0.7 && n.y < 0.62 && n.y > -0.2) return; tmpV2.copy(p).sub(head).normalize(); const yaw = Math.atan2(-tmpV2.x, -tmpV2.z), near = lookYaw + Math.atan2(Math.sin(yaw - lookYaw), Math.cos(yaw - lookYaw)); watchFrom ??= [lookYaw, lookPitch]; lookTo = [near, clamp(tmpV2.y < 0 ? Math.asin(tmpV2.y) : Math.asin(tmpV2.y) * 0.8, -1.2, 0.9)]; },
   /** The last words of a trip that ends by itself, and then the way back. */
   finish(id, lines) { const at = app.dest; audio.speak(id, lines, (line) => { app.line = line; refresh(); }, () => { if (app.dest === at && !app.busy) travel(at.base); }); refresh(); },
-  board() { if (!app.aboard) travel(SHIP); },
+  /** Back to the ship. On the ground that means up to the planet, where its other landings are; from there, home. */
+  board() { if (!app.aboard) travel(app.dest?.base ?? SHIP); },
   /** Through the door to the size room. */
   sizes() { if (ROOM.locked) app.locked('The size room is in the full game'); else if (app.dest !== ROOM) travel(ROOM); },
   /** Two worlds that go together are side by side. The first time, or when asked to, the narrator tells about them. */
@@ -225,7 +226,7 @@ function sound() { audio.ambience(app.dest.group, built?.pulse, app.dest.scene.w
 const waiting = []; const frame = () => new Promise((r) => waiting.push(r));
 
 /** Which way a screen faces on arrival: toward the best of the view at each landing. */
-const aim = (dest) => (dest.landing ? dest.scene.view ?? [camera.aspect < 0.8 ? 0.5 : 0.30, 0] : [0, 0]);
+const aim = (dest) => (dest.landing ? (camera.aspect < 0.8 && dest.scene.tall) || dest.scene.view || [camera.aspect < 0.8 ? 0.5 : 0.30, 0] : [0, 0]);
 /** Slide the ship past you, or around you. */
 let sliding = null;
 function glide(b, from, to, secs, ease) { return new Promise((done) => { sliding = { b, from, to, secs, ease, t: 0, done }; }); }

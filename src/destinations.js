@@ -852,7 +852,7 @@ export const SHIP = {
  * `key` is what the save file and the shelf of souvenirs call them.
  */
 for (const d of DESTINATIONS) d.trips = [];
-const add = (key, id, t, type) => { const d = DESTINATIONS.find((x) => x.id === (t.of ?? key)); d.trips.push({ group: d.group, color: d.color, back: 'Back to orbit', ...t, key, id, base: d, scans: [], landing: type === 'surface', scene: { type, ...t.scene } }); };
+const add = (key, id, t, type) => { const d = DESTINATIONS.find((x) => x.id === (t.of ?? key)); d.trips.push({ group: d.group, color: d.color, back: t.of ? `Back to ${d.name}` : 'Back to orbit', ...t, key, id, base: d, scans: [], landing: type === 'surface', scene: { type, ...t.scene } }); };
 for (const [key, l] of Object.entries(LANDINGS)) add(key, `${key}-land`, { short: l.scene.air ? 'Dive' : 'Land', ...l }, 'surface');
 for (const [key, t] of Object.entries(TRIPS)) add(key, key, t, t.scene.type);
 

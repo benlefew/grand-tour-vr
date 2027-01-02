@@ -130,9 +130,9 @@ export function createVRUI(app, deck) {
   };
   function drawBar() {
     const v = voiceState(), c = app.dest?.color ?? INK;
-    const move = !app.inside, next = move && app.dest?.trips?.length ? progress.next(app.dest) : null, turn = app.landed ? [['up', app.dest.landing ? 'Orbit' : 'Back', () => app.land(), true]] : next ? [['down', next.short, () => app.land(next), true]] : [];
+    const move = !app.inside, next = move && app.dest?.trips?.length ? progress.next(app.dest) : null, turn = app.landed ? [['up', !app.dest.landing ? 'Back' : app.dest.of ? app.dest.base.name : 'Orbit', () => app.land(), true]] : next ? [['down', next.short, () => app.land(next), true]] : [];
     const keys = [['map', 'Star map', () => app.toggleMap(), app.mapOpen], ...(move ? [['prev', 'Previous', () => app.step(-1)]] : []), [v === 'playing' ? 'pause' : 'play', v === 'playing' ? 'Pause' : v === 'paused' ? 'Resume' : 'Replay', () => app.playPause()],
-      ...(move ? [['next', 'Next', () => app.step(1)], ...turn] : []), ...(app.aboard ? [[ROOM.locked ? 'lock' : 'sizes', 'Size room', () => app.sizes()], ...(app.dest.trips?.length ? [['star', app.dest.trips[0].short, () => app.land()]] : [])] : app.landed && !app.base ? [] : [['ship', 'Ship', () => app.board()]]), ...(app.dest?.pairs ? [['tidy', 'Put back', () => app.built?.things.tidy(), app.built?.things?.away]] : []), ['captions', 'Captions', () => app.toggleCaptions(), progress.captions], ['music', 'Music', () => app.toggleMusic(), progress.music]];
+      ...(move ? [['next', 'Next', () => app.step(1)], ...turn] : []), ...(app.aboard ? [[ROOM.locked ? 'lock' : 'sizes', 'Size room', () => app.sizes()], ...(app.dest.trips?.length ? [['star', app.dest.trips[0].short, () => app.land()]] : [])] : app.landed ? [] : [['ship', 'Ship', () => app.board()]]), ...(app.dest?.pairs ? [['tidy', 'Put back', () => app.built?.things.tidy(), app.built?.things?.away]] : []), ['captions', 'Captions', () => app.toggleCaptions(), progress.captions], ['music', 'Music', () => app.toggleMusic(), progress.music]];
     bar.draw((g, p) => {
       const w = p.w / 8, x0 = (p.w - w * keys.length) / 2;
       keys.forEach(([icon, label, act, on], i) => {
