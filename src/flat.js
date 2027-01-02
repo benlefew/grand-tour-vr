@@ -32,7 +32,7 @@ export function createFlat(app, canvas, markers) {
   let shownDest = null;
   function refresh() {
     const d = app.dest; if (!d) return;
-    document.body.classList.toggle('busy', app.busy); document.body.classList.toggle('aboard', app.aboard); document.body.classList.toggle('landed', app.landed); document.body.classList.toggle('sizes', !!d.pairs); document.body.classList.toggle('staged', !!app.built?.things?.staged); document.body.classList.toggle('grounded', !!app.dest.landing); document.body.classList.toggle('skyworld', !!app.dest.scene?.world); $('map').hidden = !app.mapOpen;
+    document.body.classList.toggle('busy', app.busy); document.body.classList.toggle('aboard', app.aboard); document.body.classList.toggle('landed', app.landed); document.body.classList.toggle('sizes', !!d.pairs); document.body.classList.toggle('staged', !!app.built?.things?.staged); document.body.classList.toggle('grounded', !!app.dest.landing); document.body.classList.toggle('skyworld', !!app.dest.scene?.world); document.body.classList.toggle('ship-right', app.dest.scene?.ship?.[0] > 0); $('map').hidden = !app.mapOpen; $('b-ship').hidden = app.landed && !app.base; // from the finale there is only one way back
     if (shownDest !== d.id) {
       shownDest = d.id; document.documentElement.style.setProperty('--accent', d.color); $('name').textContent = d.name; $('kind').textContent = d.kind; $('b-land').hidden = !app.landed && !d.trips?.length; $('land-label').textContent = app.landed ? d.back : d.trips?.[0]?.button ?? '';
       document.querySelectorAll('.trip').forEach((b) => b.remove()); if (!app.landed) $('b-land').after(...(d.trips ?? []).slice(1).map((t) => { const b = el('button', { type: 'button', id: `trip-${t.id}`, className: 'trip' }, $('b-land').firstElementChild.cloneNode(true), el('span', { textContent: t.button })); b.onclick = () => { fx.press(); app.land(t); }; return b; }));
@@ -50,7 +50,7 @@ export function createFlat(app, canvas, markers) {
     for (const x of DESTINATIONS) { const t = tiles.get(x.id), n = progress.countFor(x), done = x.trips.filter(progress.been); t.b.classList.toggle('here', x === app.base); t.dots.replaceChildren(...x.scans.map((_, i) => el('i', { className: i < n ? 'f' : '' })), ...done.map(() => el('span', { className: 'flag' }))); t.b.setAttribute('aria-label', `${x.name}, ${n} of ${x.scans.length} found${done.length ? `, ${done.length === 1 && done[0].landing ? 'landed' : `${done.length} of ${x.trips.length} trips made`}` : ''}`); }
   }
 
-  let toastTimer; function toast(line) { $('toast').textContent = line; $('toast').classList.add('show'); requestAnimationFrame(() => { $('toast').style.top = innerWidth <= 900 ? `${document.querySelector('header').getBoundingClientRect().bottom + 14}px` : ''; }); // on a phone, below the buttons
+  let toastTimer; function toast(line) { $('toast').textContent = line; $('toast').classList.add('show'); requestAnimationFrame(() => { $('toast').style.top = innerWidth < 1180 ? `${document.querySelector('header').getBoundingClientRect().bottom + 14}px` : ''; }); // where there is little room, below the name and the buttons
     clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 4500); }
 
   let noteTimer; const note = (title, sub, seconds = 6) => { $('note').hidden = false; if ($('note').dataset.is !== title + sub) { $('note').dataset.is = title + sub; $('note').replaceChildren(el('b', { textContent: title }), el('span', { textContent: sub ?? '' })); } clearTimeout(noteTimer); noteTimer = setTimeout(hush, seconds * 1000); }, hush = () => { $('note').hidden = true; };
@@ -89,5 +89,7 @@ export function createFlat(app, canvas, markers) {
   });
   addEventListener('keyup', (e) => held.delete(e.key.toLowerCase())); addEventListener('blur', () => held.clear());
 
-  return { refresh, toast, note, hush, offer, update(dt) { const x = held.has('arrowright') - held.has('arrowleft'), y = held.has('arrowdown') - held.has('arrowup'); if (x || y) { if (app.built?.fixed) app.look(-x * dt * 1.1, -y * dt * 0.8); else app.turn(x * dt * 1.2, y * dt * 0.9, dt); } } };
+  // Where the list of discoveries is, for the names in the view to keep clear of. Looked up now and then.
+  let list = null, looked = 0; const findList = () => { const r = $('finds').getBoundingClientRect(); list = innerWidth > 900 && r.width ? { left: (r.left / innerWidth) * 2 - 1, below: 1 - (r.bottom / innerHeight) * 2 } : null; };
+  return { refresh, toast, note, hush, offer, get list() { return list; }, update(dt) { if ((looked -= dt) < 0) { looked = 0.4; findList(); } const x = held.has('arrowright') - held.has('arrowleft'), y = held.has('arrowdown') - held.has('arrowup'); if (x || y) { if (app.built?.fixed) app.look(-x * dt * 1.1, -y * dt * 0.8); else app.turn(x * dt * 1.2, y * dt * 0.9, dt); } } };
 }

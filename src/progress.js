@@ -1,5 +1,6 @@
 // Discoveries, remembered in this browser.
 import { DESTINATIONS, ALL_TRIPS, TOTAL_SCANS } from './destinations.js';
+import { FINALE } from './finale.js';
 import { DEMO } from './edition.js';
 
 const KEY = 'grand-tour-progress-v1';
@@ -22,8 +23,10 @@ export const progress = {
   get landings() { return ALL_TRIPS.filter((t) => t.landing && data.landed[t.key]).length; },
   /** The next trip to suggest from here: one not made yet, or else the first. */
   next(d) { return d.trips.find((t) => !data.landed[t.key]) ?? d.trips[0]; },
+  /** Everything is found, and the finale has not been seen yet. */
+  get finished() { return !!FINALE && this.found === TOTAL_SCANS && !this.been(FINALE); },
   /** Souvenirs brought back since you were last aboard. Asking puts them on the shelf. */
-  unpack() { const fresh = ALL_TRIPS.filter((t) => data.landed[t.key] && !data.shelf[t.key]); for (const t of fresh) data.shelf[t.key] = 1; if (fresh.length) save(); return fresh; },
+  unpack() { const fresh = [...ALL_TRIPS, ...(FINALE ? [FINALE] : [])].filter((t) => data.landed[t.key] && !data.shelf[t.key]); for (const t of fresh) data.shelf[t.key] = 1; if (fresh.length) save(); return fresh; },
   /** Pairs of worlds compared in the size room. */
   compared: (p) => !!data.pairs[p.id],
   get pairs() { return Object.keys(data.pairs).length; },

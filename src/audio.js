@@ -1,9 +1,9 @@
-// Voiceover playback with captions, the music (music.js), and sound made on the fly: wind,
-// interface clicks and the jump.
+// Voiceover playback with captions, the music (music.js), recorded effects (made by
+// tools/music/effects.py), and sound made on the fly: wind, rocks and interface clicks.
 import { progress } from './progress.js';
 import { createPlayer } from './music.js';
 
-let ctx, master, voiceBus, padBus, fxBus, music, captions = {}, pad = null, current = null, token = 0, nap = 0;
+let ctx, master, voiceBus, padBus, fxBus, bigBus, music, captions = {}, pad = null, current = null, token = 0, nap = 0;
 const cache = new Map();
 
 export async function loadCaptions() { captions = await (await fetch('assets/audio/captions.json')).json(); }
@@ -13,7 +13,7 @@ export function unlock() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     const limiter = ctx.createDynamicsCompressor(); limiter.connect(ctx.destination);
-    master = gain(1, limiter); voiceBus = gain(1, master); padBus = gain(level(), master); fxBus = gain(0.5, master); music = createPlayer(ctx, padBus);
+    master = gain(1, limiter); voiceBus = gain(1, master); padBus = gain(level(), master); fxBus = gain(0.5, master); bigBus = gain(1, master); ready('door', 'scan', 'jump', 'arrive', 'found1', 'found2', 'descend', 'liftoff', 'touchdown'); music = createPlayer(ctx, padBus);
   }
   clearTimeout(nap); ramp(master.gain, 1, 0.1); if (ctx.state === 'suspended') ctx.resume();
 }
@@ -46,7 +46,7 @@ export async function speak(id, lines, onLine, onEnd) {
     if (mine !== token) return;
     const src = ctx.createBufferSource(); src.buffer = buf; src.connect(voiceBus);
     started.src = src; started.t0 = ctx.currentTime; started.length = buf.duration; started.buf = buf;
-    src.start(); if (pad) ramp(padBus.gain, level(), 0.4);
+    src.start(); ramp(bigBus.gain, 0.6, 0.3); if (pad) ramp(padBus.gain, level(), 0.4);
   } catch (e) {
     // No sound? Still show the words, at reading speed.
     if (mine !== token) return;
@@ -59,7 +59,7 @@ export function stopVoice() {
   if (!current) return;
   try { current.src?.stop(); } catch { /* already finished */ }
   current.onLine?.(null); current = null;
-  if (ctx) ramp(padBus.gain, level(), 1.1);
+  if (ctx) { ramp(padBus.gain, level(), 1.1); ramp(bigBus.gain, 1, 0.5); }
 }
 export function togglePause() {
   if (!current) return false;
@@ -74,7 +74,7 @@ export function togglePause() {
 export function voiceClock() { const c = current; if (!c || (!c.src && !c.silent)) return null; return { id: c.id, held: !!c.held, t: c.held ? c.at : c.silent ? performance.now() / 1000 - c.silent : ctx.currentTime - c.t0 }; }
 /** Jump to another moment of the clip that is playing. The tests use it to look at the long trips. */
 export function seek(t) {
-  const c = current; if (!c || c.held) return; if (c.silent) { c.silent = performance.now() / 1000 - t; return; } if (!c.src) return;
+  const c = current; if (!c) return; if (c.held) { c.at = t; return; } if (c.silent) { c.silent = performance.now() / 1000 - t; return; } if (!c.src) return;
   try { c.src.stop(); } catch { /* finished */ } const s = ctx.createBufferSource(); s.buffer = c.buf; s.connect(voiceBus); s.start(0, Math.min(t, c.length)); c.src = s; c.t0 = ctx.currentTime - t;
 }
 /** When each caption of a clip starts, in seconds. */
@@ -137,21 +137,50 @@ function knock(pitch, len, vol, when = 0, pan = 0) {
   s.buffer = noiseBuffer(); f.type = 'bandpass'; f.frequency.value = pitch; f.Q.value = 0.9; p.pan.value = pan; s.connect(f); f.connect(p); p.connect(g);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0008, t + len); s.start(t, Math.random() * 2); s.stop(t + len + 0.05);
 }
+// The big ones are recordings. The last dozen or so that were wanted stay unpacked.
+const sounds = new Map(), SEAM = 0.1, ROUND = 16; // `fall` goes round: 16 seconds, with a little of the other end on each side
+function sound(name) {
+  let job = sounds.get(name); sounds.delete(name);
+  if (!job) { job = fetch(`assets/fx/${name}.mp3`).then((r) => { if (!r.ok) throw new Error(`${name}.mp3: HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)); job.catch(() => sounds.delete(name)); }
+  sounds.set(name, job); if (sounds.size > 16) sounds.delete(sounds.keys().next().value); return job;
+}
+/** Fetch effects that will be wanted soon. */
+export function ready(...names) { if (ctx) for (const n of names) sound(n).catch((e) => console.warn('No sound:', e.message)); }
+/**
+ * Play a recorded effect. `low` takes away what is higher than that many hertz, as the hull of the ship or a space suit does.
+ * One that arrives late begins where it would have been by now. Gives back what can change it or fade it out.
+ */
+export function play(name, { vol = 1, pan = 0, low = 0, rate = 1, round = false } = {}) {
+  const mine = { ended: false, set() {}, stop() { this.ended = true; } }; if (!ctx || ctx.state === 'closed') return mine;
+  const from = ctx.currentTime; let v = vol, r = rate, l = low || 20000;
+  mine.set = (to) => { v = to.vol ?? v; r = to.rate ?? r; l = to.low ?? l; };
+  sound(name).then((buf) => {
+    const late = (ctx.currentTime - from) * r; if (mine.ended || (!round && late > buf.duration * 0.6)) return;
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), p = ctx.createStereoPanner(), g = gain(late > 0.03 || round ? 0 : v, bigBus); s.buffer = buf; s.playbackRate.value = r; f.type = 'lowpass'; f.Q.value = 0.5; f.frequency.value = l; p.pan.value = pan; s.connect(f); f.connect(p); p.connect(g); ramp(g.gain, v, round ? 0.8 : 0.03);
+    if (round) { s.loop = true; s.loopStart = SEAM; s.loopEnd = SEAM + ROUND; s.start(0, SEAM); } else s.start(0, late);
+    mine.set = (to) => { if (mine.ended) return; if (to.vol != null) ramp(g.gain, to.vol, 0.15); if (to.rate != null) ramp(s.playbackRate, to.rate, 0.3); if (to.low != null) ramp(f.frequency, to.low, 0.3); };
+    mine.stop = (secs = 0.5) => { if (mine.ended) return; mine.ended = true; ramp(g.gain, 0, secs / 4); try { s.stop(ctx.currentTime + secs * 1.5); } catch { /* finished */ } }; s.onended = () => { mine.ended = true; g.disconnect(); };
+  }).catch(() => {});
+  return mine;
+}
+let trip = null, tune = 0;
 export const fx = {
+  /**
+   * Off to another place. `way`: 'jump' to the stars, 'down' to a world, 'up' again, 'near' for another moment at the same place.
+   * `air`: that world has some. Without it you hear only what comes through the ship.
+   */
+  go(way, air = true, aboard = false) { trip?.stop(0.4); const low = way === 'down' || way === 'up' ? (air ? 0 : 620) : aboard ? 2600 : 0; trip = way === 'near' ? null : play({ down: 'descend', up: 'liftoff' }[way] ?? 'jump', { low }); ready(...(way === 'down' ? ['touchdown'] : ['arrive'])); },
+  /** There. `ground`: something to stand on. */
+  there(way, air = true, ground = true, aboard = false) { trip?.stop(way === 'up' ? 2.4 : 1.1); trip = null; if (way === 'down') play(ground ? 'touchdown' : 'gust', { low: air ? 0 : 620 }); else play('arrive', { vol: way === 'jump' ? 1 : 0.6, rate: way === 'near' ? 0.8 : 1, low: aboard ? 2600 : 0 }); },
   /** A rock hitting the ground, heard through the local air: `delay` is how long the sound takes to arrive. */
   thud(loud, delay, pan) { knock(190, 0.16, 2.6 * loud, delay, pan); knock(900, 0.05, 1.1 * loud, delay, pan); },
   splash(loud, delay, pan) { knock(620, 0.55, 1.5 * loud, delay, pan); knock(1500, 0.30, 0.8 * loud, delay + 0.05, pan); },
   clang(loud, delay, pan) { knock(1700, 0.08, 1.3 * loud, delay, pan); for (const f of [410, 1130, 1870]) tone(f, f * 0.99, 0.5, 0.05 * loud, 'sine', delay); },
   chute: () => knock(300, 0.5, 1.6), lost: () => { tone(620, 610, 0.12, 0.10); tone(420, 400, 0.35, 0.10, 'sine', 0.16); },
 
-  door: () => { knock(240, 0.45, 1.4); tone(90, 130, 0.5, 0.10); knock(420, 0.12, 0.9, 0.42); },
+  door: () => play('door'),
   hover: () => tone(740, 780, 0.05, 0.05), press: () => tone(520, 660, 0.09, 0.16),
-  scan: () => tone(260, 1040, 0.85, 0.10, 'triangle'),
-  found: () => { tone(660, 660, 0.5, 0.15); tone(880, 880, 0.6, 0.13, 'sine', 0.11); tone(1320, 1320, 0.9, 0.10, 'sine', 0.22); },
-  rank: () => [440, 554, 659, 880, 1109].forEach((f, i) => tone(f, f, 1.0, 0.13, 'triangle', i * 0.12)),
-  jump() {
-    if (!ctx) return; const t = ctx.currentTime, s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = gain(0, fxBus);
-    s.buffer = noiseBuffer(); s.loop = true; f.type = 'bandpass'; f.Q.value = 1.1; f.frequency.setValueAtTime(120, t); f.frequency.exponentialRampToValueAtTime(1500, t + 1.1); f.frequency.exponentialRampToValueAtTime(140, t + 3);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1.5, t + 0.9); g.gain.exponentialRampToValueAtTime(0.001, t + 3.1); s.connect(f); f.connect(g); s.start(t); s.stop(t + 3.2); tone(48, 150, 1.3, 0.32); tone(150, 42, 1.8, 0.22, 'sine', 1.1);
-  },
+  scan: () => play('scan'), found: () => { play(`found${tune + 1}`); tune = (tune + 1) % 4; ready(`found${tune + 1}`); }, rank: () => play('rank'),
+  /** One of three rolls of thunder. */
+  thunder: (vol, pan) => play(`thunder${1 + Math.floor(Math.random() * 3)}`, { vol, pan, rate: 0.85 + 0.3 * Math.random() }),
 };

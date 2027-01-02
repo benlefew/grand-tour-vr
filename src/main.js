@@ -6,6 +6,7 @@
 import { THREE, shared, initGL, loadTexture, disposeTree } from './gl.js';
 import { DESTINATIONS, PLACES, SHIP, BY_ID, TOTAL_LANDINGS } from './destinations.js';
 import { ROOM } from './sizes.js';
+import { FINALE } from './finale.js';
 import { DEMO, BEYOND } from './edition.js';
 import { createSky } from './sky.js';
 import { createDeck } from './deck.js';
@@ -53,7 +54,7 @@ const app = {
   get built() { return built; },
   get panels() { return ui.panels; },
   /** The destination this place belongs to: Mars, whether in orbit or on the ground. Null aboard the ship. */
-  get base() { return inside(app.dest) ? null : app.dest?.base ?? app.dest; },
+  get base() { const d = app.dest?.base ?? app.dest; return inside(d) ? null : d; },
   get aboard() { return app.dest === SHIP; },
   /** Aboard the ship, in the cabin or in the size room. */
   get inside() { return inside(app.dest); },
@@ -61,7 +62,7 @@ const app = {
   go(id) { const shut = PLACES.find((p) => p.id === id && p.locked); if (shut) { app.locked(`${shut.name} is in the full game`); return; } app.mapOpen = false; if (id === app.dest?.id && !app.busy) { refresh(); return; } travel(BY_ID[id]); },
   step(n) { const i = app.base ? DESTINATIONS.indexOf(app.base) : n > 0 ? -1 : 0; travel(DESTINATIONS[(i + n + DESTINATIONS.length) % DESTINATIONS.length]); },
   /** Make a trip from here, by default the next one you have not made, or go back up to orbit. */
-  land(trip) { if (app.landed) travel(app.base); else if (app.dest?.trips?.length) travel(trip ?? progress.next(app.dest)); },
+  land(trip) { if (app.landed) travel(app.dest.base); else if (app.dest?.trips?.length) travel(trip ?? progress.next(app.dest)); },
   /** In the demo: say that something is only in the full game. On the headset's open map, the heading says it. */
   locked(title, shut = true) { if (!app.inXR) flat.offer(title, BEYOND, shut); else if (app.mapOpen) { app.asked = title; ui.refresh(); } else ui.note(title, BEYOND, 7); },
   /** On a screen: pick something up and throw it, always at the same speed, so that worlds can be compared. */
@@ -144,7 +145,11 @@ function narrate(scanId, delay = 0, full = false) {
   clearTimeout(nextLine);
   const d = app.dest, scan = scanId && (d.pairs ?? d.scans).find((s) => s.id === scanId), again = !full && known(d), id = scan ? `${d.id}-${scan.id}` : again ? `${d.id}-again` : d.id;
   app.active = scan ? scan.id : null; app.hint = null;
-  nextLine = setTimeout(() => { if (app.dest !== d || app.busy) return; audio.speak(id, scan ? scan.text : again ? d.again : d.say, (line) => { app.line = line; refresh(); }, () => { app.active = null; hintTime = 0.6; if (lookTo && !d.pairs) lookTo = [0, 0]; refresh(); }); refresh(); }, delay * 1000);
+  nextLine = setTimeout(() => { if (app.dest !== d || app.busy) return; audio.speak(id, scan ? scan.text : again ? d.again : d.say, (line) => { app.line = line; refresh(); }, () => { if (d === FINALE) { travel(SHIP); return; } app.active = null; hintTime = 0.6; if (lookTo && !d.pairs) lookTo = [0, 0]; refresh(); if (progress.finished && !app.landed) nextLine = setTimeout(() => { if (app.dest === d && !app.busy && !app.mapOpen) travel(FINALE); }, 1200); }); refresh(); }, delay * 1000);
+}
+/** Home from the finale. The narrator shows you Earth first, and then what is new on the shelf. */
+function homecoming() {
+  const at = app.dest; nextLine = setTimeout(() => { if (app.dest !== at || app.busy) return; audio.speak('finale-end', FINALE.end, (line, i) => { app.line = line; if (i === 0) app.face(-0.58, 0.06); else if (i === 1) unpack(); else if (i === 2) app.face(0, 0); refresh(); }, () => { hintTime = 0.6; refresh(); }); refresh(); }, 1200);
 }
 /** Has the narrator introduced this place already? */
 const known = (d) => (d === SHIP && toured) || (d === ROOM && compared);
@@ -161,19 +166,20 @@ function toast(line) { if (app.inXR) ui.toast(line); else flat.toast(line); }
 
 // ── travelling ───────────────────────────────────────────────────────────
 /** What is under your feet. Changing it needs a moment of darkness; changing the view does not. */
-const footing = (d) => (!d ? null : inside(d) ? d.id : d.landing && !d.scene.drift ? d.id : 'deck');
+const footing = (d) => (!d ? null : inside(d) ? d.id : d.landing && !d.scene.air ? d.id : 'deck');
 function drop(b) { swoop = null; world.remove(b.group); disposeTree(b.group); b.dispose?.(); }
 
 async function travel(dest, { quick = false } = {}) {
-  if (!dest) return; if (app.busy && app.dest) { wantNext = dest; return; }
+  if (!dest) return; if (app.busy && app.dest) { wantNext = dest; return; } if (FINALE) SHIP.trips = progress.been(FINALE) || dest === FINALE || app.dest === FINALE ? [FINALE] : []; // from then on you can see it again
   const from = app.dest, door = inside(from) && inside(dest), step = app.inXR ? footing(from) !== footing(dest) : !from || door || dest === ROOM; // from one room of the ship to the other there is no jump, only a door
-  const down = dest.landing && dest.base === from, up = from?.landing && from.base === dest, trip = !down && !up && from && (dest.base === from || from.base === dest); // down to the ground, up again, or to another moment at the same place
+  const down = dest.landing && dest.base === from, up = from?.landing && from.base === dest, trip = !down && !up && from && from !== SHIP && dest !== SHIP && (dest.base === from || from.base === dest); // down to the ground, up again, or to another moment at the same place
   const fly = !app.inXR && !quick && from && inside(from) !== inside(dest) && (from === SHIP || dest === SHIP); // on a screen you fly out through the windscreen, and back in
+  const way = down ? 'down' : up ? 'up' : trip ? 'near' : 'jump', air = !!(dest.landing ? dest : from)?.scene.wind; // how you go, and whether the ground you go to or leave has air to carry sound
   clearTimeout(nextLine); app.busy = true; app.mapOpen = false; app.asked = null; app.line = app.hint = app.active = null; app.scanning = false; audio.stopVoice(); app.hush();
-  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.jump(); audio.prepareMusic(dest.group); jump.outside(from === SHIP || !!fly); jump.close(dest.color, down ? 1 : up ? -1 : 0, !!(dest.landing ? dest : from)?.scene.wind, !!trip); if (down) approach(dest); }
+  if (door) { audio.fx.door(); jump.dim(true); } else { audio.fx.go(way, air, from === SHIP || dest === SHIP); audio.prepareMusic(dest.group); jump.outside(from === SHIP || !!fly); jump.close(dest.color, down ? 1 : up ? -1 : 0, air, !!trip); if (down) approach(dest); }
   if (!from) jump.dim(true, true); const began = performance.now(); if (from) refresh(); if (from === ROOM) compared = true;
   while (!(door ? jump.dark : jump.covered)) await frame();
-  if (!app.inXR && from && !door) { watchFrom = null; lookTo = [aim(dest), 0]; } // face the way you will look when you arrive
+  if (!app.inXR && from && !door) { watchFrom = null; lookTo = aim(dest); } // face the way you will look when you arrive
   // The ship stays around you, with the stars rushing past its windows, until the next place is ready.
   let old = from === SHIP && !door ? built : null; if (old) old.leave(); else if (built) { drop(built); built = null; }
   disposeTree(backdrop); backdrop.clear(); markers.clear(); app.dest = dest;
@@ -189,7 +195,7 @@ async function travel(dest, { quick = false } = {}) {
     if (step && from && !fly) { jump.dim(true, false, !app.inXR); while (!jump.dark) await frame(); }
     if (old) { drop(old); old = null; }
     const on = footing(dest); deck.floor(on === 'deck', inside(dest)); jump.outside(on === 'ship' || !!fly); jump.ground(on !== 'ship' && on !== 'deck'); lens = lensTo = (!app.inXR && b.gaze?.()[2]) || 1;
-    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; distTo = b.distance * fit(); arrive(b, up, trip); yawVel = pitchVel = faceBy = tipBy = 0; watchFrom = null; lookYaw = app.inXR ? 0 : aim(dest); lookPitch = 0; lookTo = null; if (b.start && !app.inXR) [lookYaw, lookPitch] = b.start; // on a screen, start with the ship in view
+    sky.set(b.ownSky ? 0 : dest.base ? dest.scene.stars ?? 0 : SKY[dest.id] ?? 1); world.add(b.group); built = b; b.id = dest.id; spin0 = b.spin.rotation.y; distTo = b.distance * fit(); arrive(b, up, trip); yawVel = pitchVel = faceBy = tipBy = 0; watchFrom = null; [lookYaw, lookPitch] = app.inXR ? [0, 0] : aim(dest); lookTo = null; if (b.start && !app.inXR) [lookYaw, lookPitch] = b.start; // on a screen, start with the ship in view
     { const was = camera.fov; resize(); if (!app.inXR && from && !door) { camera.fov = was; camera.updateProjectionMatrix(); } } // the view widens or narrows bit by bit
     if (fly && dest === SHIP) b.group.position.z = 5.2;
     markers.set(dest, b); recenter(); place(0); scene.updateMatrixWorld(true);
@@ -204,11 +210,11 @@ async function travel(dest, { quick = false } = {}) {
     fail(`Could not load ${what}. Check the connection, then ${dest.base || dest === ROOM ? 'try again' : 'choose another place from the star map'}.`, e);
   }
   if (wantNext && wantNext !== dest) { const n = wantNext; wantNext = null; app.busy = false; return travel(n); } wantNext = null;
-  app.busy = false; jump.open(); if (swoop) swoop.go = true; sound();
+  app.busy = false; jump.open(); if (swoop) swoop.go = true; sound(); if (from && !door) audio.fx.there(way, air, !dest.scene.air, dest === SHIP);
   const at = app.dest; if (built?.id !== at.id) { refresh(); return; } if (!lostWay) $('error').hidden = true; lostWay = false; if (!inside(at)) toured = true;
   if (at.base) { if (!progress.been(at)) { progress.go(at); if (app.started && at.landing) toast(`${progress.landings} of ${TOTAL_LANDINGS} landings made`); } } else if (!inside(at)) progress.visit(at);
-  built?.refresh?.(); if (at === SHIP) unpack();
-  if (from?.base === at || (door && at === SHIP)) hintTime = 0.6; else if (app.started) narrate(null, 1.1); refresh(); // coming back up, the introduction is not repeated
+  built?.refresh?.(); if (at === SHIP && from !== FINALE) unpack();
+  if (FINALE && from === FINALE && at === SHIP && app.started) homecoming(); else if (from?.base === at || (door && at === SHIP)) hintTime = 0.6; else if (app.started) narrate(null, 1.1); refresh(); // coming back up, the introduction is not repeated
 }
 /** Point out what you brought back. The shelf is to your right. */
 function unpack() {
@@ -218,8 +224,8 @@ function unpack() {
 function sound() { audio.ambience(app.dest.group, built?.pulse, app.dest.scene.wind); }
 const waiting = []; const frame = () => new Promise((r) => waiting.push(r));
 
-/** Which way a screen faces on arrival: a little to the left on the ground, where the ship stands. */
-const aim = (dest) => (dest.landing ? (camera.aspect < 0.8 ? 0.5 : 0.30) : 0);
+/** Which way a screen faces on arrival: toward the best of the view at each landing. */
+const aim = (dest) => (dest.landing ? dest.scene.view ?? [camera.aspect < 0.8 ? 0.5 : 0.30, 0] : [0, 0]);
 /** Slide the ship past you, or around you. */
 let sliding = null;
 function glide(b, from, to, secs, ease) { return new Promise((done) => { sliding = { b, from, to, secs, ease, t: 0, done }; }); }
@@ -345,7 +351,7 @@ function tick(ms, xrFrame) {
     place(dt); built.update(app.active && !app.scanning ? dt * 0.25 : dt, camera, dt); // things calm down while the narrator explains
   }
   const small = app.inXR ? 0.021 : 13 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700), letter = app.inXR ? 0.026 : 17 * THREE.MathUtils.degToRad(camera.fov) / (canvas.clientHeight || 700);
-  markers.update(dt, head, app.started && !clean && !app.busy && !app.mapOpen, small, letter, app.inXR ? null : camera);
+  markers.update(dt, head, app.started && !clean && !app.busy && !app.mapOpen, small, letter, app.inXR ? null : camera, flat.list);
   if (app.inXR) { if (app.inside && !app.freshXR) follow(dt); xr.update(dt, head, ms); ui.update(dt); }
   audio.tickVoice(); if (hintTime > 0 && (hintTime -= dt) <= 0 && !app.line && !app.busy) suggest();
   renderer.render(scene, camera); waiting.splice(0).forEach((r) => r());

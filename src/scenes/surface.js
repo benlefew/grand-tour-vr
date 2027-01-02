@@ -6,8 +6,9 @@ import { THREE, shader, loadBytes, loadTexture } from '../gl.js';
 import { sunGlare, skyWorld } from './planet.js';
 import { loadHull } from '../ship.js';
 import { createRocks, createProbe, groundOf } from '../rocks.js';
+import { fx, ready } from '../audio.js';
 
-const SHIP_SPOT = [-6.4, -8.6], SHIP_TURN = Math.atan2(-0.8, -0.6), FEET = 1.25, EYE = 1.6, FAR = 1500; // the first three match tools/surface/render.cpp
+const FEET = 1.25, EYE = 1.6, FAR = 1500; // the first two match tools/surface/render.cpp
 
 async function loadLand(name) {
   const buf = await loadBytes(`land_${name}`), [rows, cols, sky] = new Uint32Array(buf, 0, 4), head = new Float32Array(buf, 16, 8); let at = 48;
@@ -27,21 +28,10 @@ function landMesh(l) {
 }
 
 export async function buildSurface(place, ctx) {
-  const s = place.scene, name = place.key, [l, map, envPic] = await Promise.all([loadLand(name), loadTexture(`land_${name}`, { ext: 'webp' }), loadTexture(`land_${name}_env`)]);
-  const group = new THREE.Group(), clouds = !l.rows, airless = l.line.length > 0; let bob = null;
+  const s = place.scene, name = place.key, more = s.air?.bolts ? 'flash' : s.air?.race ? 'wind' : null, [l, map, envPic, extra] = await Promise.all([loadLand(name), loadTexture(`land_${name}`, { ext: 'webp' }), loadTexture(`land_${name}_env`), more ? loadTexture(`land_${name}_${more}`, { ext: 'webp' }) : null]);
+  const group = new THREE.Group(), clouds = !l.rows, airless = l.line.length > 0, [shipX, shipZ, shipTurn, shipUp = 0.4] = s.ship; let bob = null, sky = null;
   if (clouds) {
-    // Cloud tops: nothing is near enough to need depth. Two drifting copies cross-fade, so the clouds slide by for ever.
-    const m = new THREE.Mesh(new THREE.SphereGeometry(FAR, 96, 64), shader({
-      side: THREE.BackSide, depthWrite: false, uniforms: { map: { value: map }, drift: { value: s.drift ?? 0.004 } },
-      vertexShader: 'varying vec3 vP; varying vec2 vUv; void main(){ vP = position; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform sampler2D map; uniform float drift; varying vec3 vP; varying vec2 vUv;
-        void main(){ vec3 d = normalize(vP); vec2 uv = vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, vUv.y); vec2 gx = dFdx(uv), gy = dFdy(uv); if (abs(gx.x) > 0.5) gx.x -= sign(gx.x); if (abs(gy.x) > 0.5) gy.x -= sign(gy.x);
-          float t = time * 0.03, p = fract(t), q = fract(t + 0.5), w = abs(1.0 - 2.0 * p), low = smoothstep(0.0, -0.35, d.y) + 0.35 * smoothstep(0.08, 0.5, d.y);
-          vec2 flow = vec2(drift * (0.4 + low), -drift * 0.5 * low); vec3 a = textureGrad(map, uv + flow * (p - 0.5), gx, gy).rgb, b = textureGrad(map, uv + flow * (q - 0.5), gx, gy).rgb;
-          gl_FragColor = vec4(dither(mix(a, b, w)), 1.0);
-          #include <colorspace_fragment>
-        }` }));
-    m.position.y = EYE; m.renderOrder = -4; group.add(m);
+    sky = cloudSky(map, s.air, l.sun, extra); group.add(sky.mesh); if (s.air.needles) group.add(needles(s.air)); if (s.air.glitter) group.add(glitter(s.air.glitter, l.sun));
   } else {
     const u = { map: { value: map }, sea: { value: s.waves ?? 0 }, lava: { value: s.lava ?? 0 } }, defines = {};
     if (airless) { // Leave out everything above the skyline, so that the real stars show.
@@ -93,13 +83,68 @@ export async function buildSurface(place, ctx) {
   // The ship that brought you, lit by this world's own light.
   const pm = new THREE.PMREMGenerator(ctx.app.renderer); envPic.mapping = THREE.EquirectangularReflectionMapping; envPic.repeat.x = -1; const envRT = pm.fromEquirectangular(envPic); envPic.dispose(); pm.dispose();
   const look = { envMap: envRT.texture, fill: s.fill ?? 1, sun: s.sun ? l.sun : null, light: s.sun?.map((v) => v * s.power) };
-  const hull = await loadHull(ctx.app.renderer, { ...look, legs: !clouds, position: [SHIP_SPOT[0], clouds ? 0.4 : l.shipY + FEET, SHIP_SPOT[1]], turn: SHIP_TURN }); group.add(hull.group); if (clouds) bob = hull.group;
-  const { app } = ctx, things = clouds ? createProbe({ app, place, look }) : createRocks({ app, place, look, sun: look.sun, airless, ground: groundOf(l, EYE), ship: { position: hull.group.position.toArray(), turn: SHIP_TURN } }); group.add(things.group);
+  const hull = await loadHull(ctx.app.renderer, { ...look, legs: !clouds, position: [shipX, clouds ? shipUp : l.shipY + FEET, shipZ], turn: shipTurn }); group.add(hull.group); if (clouds) bob = hull.group;
+  const { app } = ctx, things = clouds ? createProbe({ app, place, look }) : createRocks({ app, place, look, sun: look.sun, airless, ground: groundOf(l, EYE), ship: { position: hull.group.position.toArray(), turn: shipTurn } }); group.add(things.group);
 
   return {
     group, spin: group, fixed: true, solid: false, radius: 1, distance: 1, near: 1, far: 1, clouds, airless, things, sunDir: l.sun, anchor: () => null, anchorParent: () => group, dispose() { envRT.dispose(); hull.dispose(); },
-    update(dt, camera) { things.update(dt, camera); if (bob) { const t = performance.now() / 1000; bob.position.y = 0.4 + 0.10 * Math.sin(t * 0.5); bob.rotation.z = 0.012 * Math.sin(t * 0.37); } },
+    update(dt, camera) { things.update(dt, camera); sky?.update(dt); if (bob) { const t = performance.now() / 1000, [up, roll, fast] = s.air.sway; bob.position.y = shipUp + up * (Math.sin(t * fast) + 0.4 * Math.sin(t * fast * 2.3 + 1)); bob.rotation.z = roll * (Math.sin(t * fast * 0.74) + 0.5 * Math.sin(t * fast * 1.9 + 2)); } },
   };
+}
+
+/**
+ * All round you, cloud to the horizon. Nothing is near enough to need depth, but it does move: each
+ * bit of the picture slides as if it lay on a flat sheet below or above you, so that what is near
+ * goes by faster. Two sliding copies take turns, so it can go on for ever.
+ *   toward  which way the wind blows, in degrees to the right of straight ahead
+ *   below, above  how far a sheet moves in one turn, in parts of its distance from you
+ *   turn    seconds for one turn          still  things in the sky that must not move: [azimuth, height, size]
+ *   race    a thin sheet of ice threads on a faster wind: [height in m, m/s, how bright]
+ *   bolts   lightning inside the storms, drawn in a picture of its own, one in each colour channel
+ */
+function cloudSky(map, { toward: to = 90, below = 0, above = 0, turn = 24, still = [], race, bolts }, sun, extra) {
+  const a = deg(to), hold = [0, 1, 2].map((i) => (still[i] ? new THREE.Vector4(...toward(still[i][0], still[i][1]).toArray(), deg(still[i][2])) : new THREE.Vector4(0, -1, 0, 0.001))), bolt = { value: new THREE.Vector3() }, defines = {}; if (race) defines.RACE = 1; if (bolts) defines.BOLTS = 1;
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(FAR, 96, 64), shader({
+    side: THREE.BackSide, depthWrite: false, defines, uniforms: { map: { value: map }, extra: { value: extra }, wind: { value: new THREE.Vector2(Math.sin(a), -Math.cos(a)) }, go: { value: new THREE.Vector3(below, above, 1 / turn) }, hold: { value: hold }, race: { value: new THREE.Vector3(...(race ?? [1, 0, 0])) }, sun: { value: sun }, bolt },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D map, extra; uniform vec2 wind; uniform vec3 go, race, sun, bolt; uniform vec4 hold[3]; varying vec3 vP;
+      vec2 at(vec3 d){ return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5); }
+      void main(){ vec3 d = normalize(vP); vec2 uv = at(d), gx = dFdx(uv), gy = dFdy(uv); if (abs(gx.x) > 0.5) gx.x -= sign(gx.x); if (abs(gy.x) > 0.5) gy.x -= sign(gy.x);
+        float h = abs(d.y), far = (d.y < 0.0 ? go.x : go.y) * smoothstep(0.0, 0.10, h); if (d.y > 0.0) for (int i = 0; i < 3; i++) far *= smoothstep(1.0, 3.0, acos(clamp(dot(d, hold[i].xyz), -1.0, 1.0)) / hold[i].w);
+        float t = time * go.z, p = fract(t), q = fract(t + 0.5), w = abs(1.0 - 2.0 * p); vec3 s = d / max(h, 0.02), m = vec3(wind.x, 0.0, wind.y) * far;
+        vec3 c = mix(textureGrad(map, at(normalize(s - m * (p - 0.5))), gx, gy).rgb, textureGrad(map, at(normalize(s - m * (q - 0.5))), gx, gy).rgb, w);
+        #ifdef BOLTS
+          vec3 f = texture(extra, uv).rgb; f = f / (1.02 - f); c += vec3(0.72, 0.84, 1.0) * dot(f, bolt); c = knee(c);
+        #endif
+        #ifdef RACE
+          if (h > 0.02) { vec2 g = d.xz / h * race.x * (d.y > 0.0 ? 1.0 : 0.7); vec2 k = vec2(dot(g, wind) - time * race.y, dot(g, vec2(-wind.y, wind.x))) / vec2(15000.0, 5200.0), kx = dFdx(k), ky = dFdy(k); if (d.y < 0.0) k.y += 0.37; float a = textureGrad(extra, k, kx, ky).r * smoothstep(0.03, 0.20, h) * (1.0 - 0.45 * smoothstep(0.6, 1.0, h)) * race.z, lit = 0.62 + 0.55 * pow(max(dot(d, sun), 0.0), 6.0); c = mix(c, vec3(0.80, 0.90, 1.0) * lit, clamp(a, 0.0, 1.0)); }
+        #endif
+        gl_FragColor = vec4(dither(c), 1.0);
+        #include <colorspace_fragment>
+      }` }));
+  mesh.position.y = EYE; mesh.renderOrder = -4; const live = [0, 1, 2].map(() => ({ next: 2 + Math.random() * 5, hits: [], v: 0 })); let clock = 0, roll = 7, flashed = -1;
+  if (bolts) ready('thunder1', 'thunder2', 'thunder3');
+  return { mesh, update(dt) { // A strike lights up once, twice or three times. Real ones flicker faster, but more than three flashes a second can harm people, so that is the limit for all the storms together.
+    if (!bolts) return; clock += dt; if (clock > roll) { roll = clock + 9 + Math.random() * 12; fx.thunder(0.45 + 0.5 * Math.random(), Math.random() * 1.4 - 0.7); } // sound needs most of a minute from that far off, so no roll belongs to the flash you see
+    live.forEach((b, i) => { if (clock > b.next) { const n = 1 + Math.floor(Math.random() * 3); let t = clock; b.hits = Array.from({ length: n }, (_, k) => (k ? (t += 0.40 + Math.random() * 0.35) : t)); b.next = clock + bolts[i] * (0.45 + 1.1 * Math.random()); } if (b.hits.length && clock >= b.hits[0] && clock - flashed >= 0.4) { b.hits.shift(); flashed = clock; b.v = Math.max(b.v, 0.9 + 1.5 * Math.random()); } b.v *= Math.exp(-dt * 7); bolt.value.setComponent(i, b.v); });
+  } };
+}
+
+/** Splinters of ice that the wind drives past you. */
+function needles({ toward: to, needles: [n, speed] }) {
+  const g = new THREE.InstancedBufferGeometry(), p = new THREE.PlaneGeometry(1, 1), a = deg(to), at = new Float32Array(n * 4).map(() => Math.random()); g.index = p.index; g.setAttribute('position', p.attributes.position); g.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4));
+  const m = new THREE.Mesh(g, shader({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { wind: { value: new THREE.Vector2(Math.sin(a), -Math.cos(a)) }, speed: { value: speed } }, vertexShader: `attribute vec4 at; uniform vec2 wind; uniform float speed, time; varying vec2 q; varying float vA;
+    void main(){ q = position.xy * 2.0; vec3 along = vec3(wind.x, 0.0, wind.y), side = vec3(-wind.y, 0.0, wind.x); float x = fract(at.x + time * speed * (0.75 + 0.5 * at.w) / 90.0) * 90.0 - 45.0, z = (at.y - 0.5) * 44.0; z += sign(z) * 2.6; vec3 c = along * x + side * z + vec3(0.0, 1.6 + (at.z - 0.5) * 20.0 + 0.5 * sin(time * 0.9 + at.w * 40.0), 0.0);
+      vec3 to = normalize(cameraPosition - c), up = normalize(cross(along, to)); float d = length(cameraPosition - c); c += along * position.x * (1.3 + 2.2 * at.w) + up * position.y * max(0.012, d * 0.0016); vA = smoothstep(45.0, 20.0, abs(x)) * smoothstep(40.0, 12.0, d) * (0.25 + 0.5 * at.w); gl_Position = projectionMatrix * viewMatrix * vec4(c, 1.0); }`,
+    fragmentShader: 'varying vec2 q; varying float vA; void main(){ gl_FragColor = vec4(vec3(0.86, 0.94, 1.0), vA * (1.0 - q.x * q.x) * (1.0 - q.y * q.y));\n#include <colorspace_fragment>\n}' })); m.frustumCulled = false; m.renderOrder = 5; return m;
+}
+
+/** Flat crystals that sink through still air and flash when they catch the Sun. */
+function glitter(n, sun) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).map(() => Math.random()), 3));
+  const m = new THREE.Points(g, shader({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { sun: { value: sun } }, vertexShader: `uniform float time; uniform vec3 sun; varying float vA; void main(){ vec3 p = position; float k = fract(p.x * 91.7 + p.z * 37.3); vec3 c = vec3((p.x - 0.5) * 26.0 + 0.25 * sin(time * 0.21 + k * 40.0), 1.6 + (fract(p.y - time * 0.008 * (0.6 + 0.8 * k)) - 0.5) * 14.0, (p.z - 0.5) * 26.0 + 0.25 * cos(time * 0.17 + k * 60.0));
+    vec4 v = viewMatrix * vec4(c, 1.0); float d = length(c - cameraPosition), face = max(dot(normalize(c - cameraPosition), sun), 0.0), spin = sin(time * (0.5 + 1.4 * k) + k * 200.0); vA = pow(max(spin, 0.0), 14.0) * (0.25 + 1.1 * pow(face, 5.0)) * smoothstep(1.8, 3.2, d) * smoothstep(14.0, 8.0, d); gl_PointSize = clamp(projectionMatrix[1][1] * 15.0 / max(d, 0.5), 1.5, 9.0); gl_Position = projectionMatrix * v; }`,
+    fragmentShader: 'varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = length(q), star = exp(-r * r * 9.0) + 0.5 * exp(-abs(q.x) * 14.0 - abs(q.y) * 3.0) + 0.5 * exp(-abs(q.y) * 14.0 - abs(q.x) * 3.0); gl_FragColor = vec4(vec3(0.85, 1.0, 0.98) * star * vA * smoothstep(1.0, 0.7, r), 1.0);\n#include <colorspace_fragment>\n}' })); m.frustumCulled = false; m.renderOrder = 5; return m;
 }
 
 const deg = THREE.MathUtils.degToRad, toward = (az, el) => new THREE.Vector3(Math.sin(deg(az)) * Math.cos(deg(el)), Math.sin(deg(el)), -Math.cos(deg(az)) * Math.cos(deg(el)));

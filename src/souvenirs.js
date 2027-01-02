@@ -2,13 +2,14 @@
 // dust, a flask of cloud. Pick one up to see what it is.
 import { THREE, shader } from './gl.js';
 import { ALL_TRIPS } from './destinations.js';
+import { FINALE } from './finale.js';
 import { progress } from './progress.js';
 import { rockShape, pickThing, createRings } from './rocks.js';
 import { font, INK, SOFT } from './panel.js';
 import { fx } from './audio.js';
 
 // Places on the shelf: rows from the top, and what stands where. Each world stays with its own family.
-export const SHELF = [['mercury', 'venus', 'earth', 'moon', 'mars', 'trappist'], ['jupiter', 'io', 'europa', 'saturn', 'titan', 'enceladus'], ['uranus', 'neptune', 'pluto', 'betelgeuse-nova', 'sgra-fall']];
+export const SHELF = [['mercury', 'venus', 'earth', 'moon', 'mars', 'trappist'], ['jupiter', 'io', 'europa', 'saturn', 'titan', 'enceladus'], ['uranus', 'neptune', 'pluto', 'betelgeuse-nova', 'sgra-fall', 'finale']];
 const WALL = 1.715, TOP = 0.685, STEP = 0.168, FROM = -0.80, PITCH = 0.142, DEEP = 0.145, SIZE = 0.047;
 
 const VERT = 'attribute vec3 color; varying vec3 vN, vW, vC, vO; void main(){ vO = position; vC = color; vN = mat3(modelMatrix) * normal; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
@@ -56,11 +57,13 @@ export function createShelf(app, env, u) {
       const n = 90, at = new Float32Array(n * 3).map(() => Math.random()), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(at, 3)); const snow = new THREE.Points(g, shader({ transparent: true, depthWrite: false, vertexShader: `uniform float time; varying float vA; void main(){ float y = fract(position.y - time * 0.012 * (0.6 + position.x)), r = sqrt(position.x) * 0.9, a = position.z * 6.283 + time * 0.05 + y; float h = y * 1.7 - 0.75, w = sqrt(max(1.0 - h * h, 0.0)); vec3 p = vec3(cos(a) * r * w, h, sin(a) * r * w) * ${(S * 0.86).toFixed(4)} + vec3(0.0, ${(S * 1.12).toFixed(4)}, 0.0); vA = smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.92, y); vec4 q = modelViewMatrix * vec4(p, 1.0); gl_PointSize = clamp(projectionMatrix[1][1] * 1.5 / -q.z, 1.2, 5.0); gl_Position = projectionMatrix * q; }`, fragmentShader: 'varying float vA; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(1.0, 1.0, 1.0, smoothstep(1.0, 0.3, r) * vA);\n#include <colorspace_fragment>\n}' })); snow.frustumCulled = false; snow.renderOrder = 225;
       const ground = mesh(paint(new THREE.SphereGeometry(S * 0.88, 32, 12, 0, 6.2832, 2.05, 1.0).translate(0, S * 1.12, 0), '#eef4f8'), solid(1, 0, 0.4)); ground.material.side = THREE.DoubleSide; const hill = lump(4, ['#dfe9f0', '#ffffff'], {}, 0.42); hill.position.set(S * 0.1, S * 0.72, 0); return set(mesh(paint(lathe([[0, 0], [S * 0.86, 0], [S * 0.86, 0.008], [S * 0.70, 0.020], [0, 0.020]]), '#3a5a72'), solid(0.4, 0.3)), ground, hill, snow, mesh(paint(new THREE.SphereGeometry(S * 0.93, 40, 28).translate(0, S * 1.12, 0), '#fff'), glass(), 226)); },
     'betelgeuse-nova': () => { const g = new THREE.BufferGeometry(), n = 240, p = [], c = []; for (let i = 0; i < n; i++) { const z = Math.random() * 2 - 1, t = Math.random() * 6.283, r = Math.cbrt(Math.random()) * S * 0.62, h = Math.sqrt(1 - z * z), k = Math.random(); p.push(h * Math.cos(t) * r, z * r + S, h * Math.sin(t) * r); c.push(1, 0.55 + 0.4 * k, 0.25 + 0.7 * k * k); } g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); const dust = new THREE.Points(g, shader({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: `uniform float time; attribute vec3 color; varying vec3 vC; void main(){ float a = time * 0.15; mat2 m = mat2(cos(a), -sin(a), sin(a), cos(a)); vec3 q = position; q.xz = m * q.xz; vC = color * (0.55 + 0.45 * sin(time * 0.9 + position.x * 900.0)); vec4 v = modelViewMatrix * vec4(q, 1.0); gl_PointSize = clamp(projectionMatrix[1][1] * 1.9 / -v.z, 1.3, 7.0); gl_Position = projectionMatrix * v; }`, fragmentShader: 'varying vec3 vC; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vC * smoothstep(1.0, 0.1, r), 1.0);\n#include <colorspace_fragment>\n}' })); dust.frustumCulled = false; dust.renderOrder = 225; return set(foot(), dust, mesh(paint(new THREE.SphereGeometry(S * 0.86, 40, 28).translate(0, S, 0), '#fff'), glass(), 226)); },
+    finale: () => { // a golden globe with a ring, on a black foot
+      const gold = solid(0.30, 0.55, 0, 0.10), part = (g, order) => mesh(paint(g, '#eaa93f'), gold, order), globe = part(new THREE.SphereGeometry(S * 0.44, 40, 28)), halo = part(new THREE.TorusGeometry(S * 0.70, S * 0.045, 14, 72).rotateX(Math.PI / 2)); halo.scale.y = 0.6; const top = new THREE.Group(); top.add(globe, halo); top.rotation.set(0.35, 0, 0.42); top.position.y = S * 1.62; return set(mesh(paint(lathe([[0, 0], [S * 0.66, 0], [S * 0.66, 0.016], [S * 0.56, 0.021], [0, 0.021]]), '#17181b'), solid(0.25, 0.4)), part(lathe([[S * 0.44, 0.021], [S * 0.42, 0.027], [S * 0.16, 0.034], [S * 0.10, 0.046], [S * 0.17, 0.053], [0, 0.056]])), top); },
     'sgra-fall': () => set(foot(), mesh(paint(lathe([[S * 0.80, 0.010], [S * 0.80, 0.050], [S * 0.72, 0.070], [S * 0.50, 0.086], [S * 0.22, 0.094], [0, 0.096]]), '#fff'), glass(), 226)),
   };
 
   // Where something is still missing there is a faint outline, so that you can see how much is left to bring home.
-  const outline = new THREE.InstancedMesh(new THREE.RingGeometry(0.030, 0.0335, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x9fd8e8, transparent: true, opacity: 0.55, depthWrite: false }), ALL_TRIPS.length); outline.frustumCulled = false; outline.renderOrder = 220; group.add(outline);
+  const outline = new THREE.InstancedMesh(new THREE.RingGeometry(0.030, 0.0335, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x9fd8e8, transparent: true, opacity: 0.55, depthWrite: false }), ALL_TRIPS.length + 1); outline.frustumCulled = false; outline.renderOrder = 220; group.add(outline);
   // A card that names what you point at.
   const card = document.createElement('canvas'); card.width = 1024; card.height = 256; const tex = new THREE.CanvasTexture(card); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.18), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 })); sign.renderOrder = 330; sign.visible = false; group.add(sign); let written = null;
   function write(it) {
@@ -70,7 +73,7 @@ export function createShelf(app, env, u) {
 
   let hover = null, clock = 0, shown = null; const v = new THREE.Vector3(), eye = new THREE.Vector3(), m4 = new THREE.Matrix4();
   SHELF.forEach((row, r) => row.forEach((key, i) => {
-    const trip = ALL_TRIPS.find((t) => t.key === key); if (!trip) return; const home = new THREE.Vector3(WALL - DEEP * 0.52, TOP - r * STEP, FROM + (i + (6 - row.length) / 2) * PITCH);
+    const trip = key === FINALE?.key ? FINALE : ALL_TRIPS.find((t) => t.key === key); if (!trip) return; const home = new THREE.Vector3(WALL - DEEP * 0.52, TOP - r * STEP, FROM + (i + (6 - row.length) / 2) * PITCH);
     const it = { trip, home, body: null, pos: home.clone(), radius: 0.052, mode: 'shelf', by: null, pull: 0, from: new THREE.Vector3(), born: -9, base: home.clone(),
       grab(s) { if (shown && shown !== it) put(shown); it.mode = 'held'; it.by = s; it.pull = 0; it.from.copy(it.base); shown = it; }, release() { if (it.mode === 'held') put(it); }, tap() { fx.press(); if (shown === it) put(it); else { if (shown) put(shown); it.mode = 'show'; it.pull = 0; it.from.copy(it.base); shown = it; } } };
     items.push(it);

@@ -1,6 +1,7 @@
 // Stars: boiling surface, corona, prominences and flares.
 import { THREE, shader, loadTexture } from '../gl.js';
 import { R } from './planet.js';
+import { play, ready, voiceClock } from '../audio.js';
 
 const VERT = /* glsl */ `
 uniform float lumpy; varying vec3 vO, vN, vW;
@@ -202,19 +203,20 @@ export async function buildStar(dest, ctx) {
     group.add(mesh); moons[m.id] = mesh;
   }
 
-  let clock = 5;
+  let clock = 5, burst = null; if (s.flare) ready('flare');
   return {
     group, spin, moons, radius: R, solid: true, distance: 2.45, near: 1.4, far: 5, flatFit: 1.12,
     anchor: (scan) => (scan.moon ? null : vec(scan.at)),
     anchorParent: (scan) => (scan.moon ? moons[scan.moon] : spin),
-    onScan(scan) { if (scan.id === 'flare') clock = 0; },
+    onScan(scan) { if (scan.id === 'flare') { clock = 0; burst?.stop(0.3); burst = play('flare', { vol: 0.9 }); } },
+    dispose() { burst?.stop(0.8); },
     update(dt, camera, real = dt) {
       spin.rotation.y += 0.004 * dt;
       group.getWorldPosition(center.value);
       inv.value.setFromMatrix4(spin.matrixWorld).transpose();
       if (flareArch) {
         // One flare every 16 seconds: rises over a second or so, then fades. No strobing. It keeps its pace while the narrator speaks.
-        clock = (clock + real) % 16; const ss = THREE.MathUtils.smoothstep, up = ss(clock, 0, 1.1), past = (t) => Math.max(0, clock - t), end = 1 - ss(clock, 12.5, 15.5), k = 1 - Math.exp(-past(0.5) * 0.17), arch = flareArch.material.uniforms, gas = cloud.material.uniforms;
+        clock += real; if (clock >= 16) { clock -= 16; burst = play('flare', { vol: voiceClock() ? 0.15 : 0.45 }); } const ss = THREE.MathUtils.smoothstep, up = ss(clock, 0, 1.1), past = (t) => Math.max(0, clock - t), end = 1 - ss(clock, 12.5, 15.5), k = 1 - Math.exp(-past(0.5) * 0.17), arch = flareArch.material.uniforms, gas = cloud.material.uniforms;
         flare.value = up * up * Math.exp(-past(1.1) * 0.6) * 1.1;
         body.material.uniforms.ribbons.value.set(0.035 + 0.13 * (1 - Math.exp(-clock * 0.28)), up * Math.exp(-past(2) * 0.30) * 1.9 * end);
         arch.gain.value = ss(clock, 0.5, 2.6) * Math.exp(-past(6) * 0.22) * 0.85 * end; arch.grow.value = 0.18 + 0.82 * (1 - Math.exp(-clock * 0.38)); arch.hot.value = 0.75 * Math.exp(-past(2.5) * 0.30);

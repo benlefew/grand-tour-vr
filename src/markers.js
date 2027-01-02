@@ -59,8 +59,8 @@ export function createMarkers() {
     setHover(m) { if (m === hover) return false; hover = m; return !!m; },
     /** Runs the scanning sweep, then calls back. */
     sweep(m, done) { m.sweeping = 1e-4; m.onDone = done; },
-    /** `size` is the ring's radius in radians; `text` the label's letter height. */
-    update(dt, eye, show, size, text, flatCamera) {
+    /** `size` is the ring's radius in radians; `text` the label's letter height. On a screen, `list` says where the list of discoveries is: its left and lower edges, from -1 to 1. */
+    update(dt, eye, show, size, text, flatCamera, list) {
       if (!built) return;
       for (const m of items) {
         const parent = built.anchorParent(m.scan), local = built.anchor(m.scan);
@@ -91,8 +91,9 @@ export function createMarkers() {
         m.angle = r;
         m.ring.position.copy(m.pos); if (flatCamera) m.ring.quaternion.copy(flatCamera.quaternion); else m.ring.lookAt(eye); m.ring.scale.setScalar(dist * r * RING_PAD);
         d.set(1, 0, 0).applyQuaternion(m.ring.quaternion);
-        // Names sit to the right of the ring, or to its left near the right-hand panel. A name fades out, and in again on its new side.
-        const over = flatCamera ? (b.copy(m.pos).project(flatCamera).z < 1 ? b.x - 0.36 : -1) : a.x - 0.40, want = over > (m.flip ? -0.07 : 0.03);
+        // Names sit to the right of the ring, or to its left where they would run into the list on the right. A name fades out, and in again on its new side.
+        let over = a.x - 0.40; if (flatCamera) { const wide = (r * 1.25 + m.labelWidth * text) * flatCamera.projectionMatrix.elements[0]; over = b.copy(m.pos).project(flatCamera).z > 1 || b.x - wide < -0.98 ? -1 : b.x + wide + 0.04 - (list && b.y > list.below - 0.06 ? list.left : 0.98); }
+        const want = over > (m.flip ? -0.07 : 0);
         if (m.u.fade.value < 0.1) { m.flip = over > 0; m.turn = 1; } else if (want !== m.flip) { m.turn -= dt * 6; if (m.turn <= 0) { m.turn = 0; m.flip = want; } } else m.turn = Math.min(1, m.turn + dt * 6);
         const flip = m.flip; m.label.material.opacity *= m.turn;
         m.label.position.copy(m.pos).addScaledVector(d, dist * (flip ? -(r * 1.25 + m.labelWidth * text) : r * 1.25)); m.label.quaternion.copy(m.ring.quaternion); m.label.scale.setScalar(dist * text);

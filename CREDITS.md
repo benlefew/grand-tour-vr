@@ -30,5 +30,6 @@ Exoplanets, star surfaces, Venus's clouds, Titan, the ship, the souvenirs, the s
 - The music was written for this game and is played on recordings of real instruments:
   - piano: [Salamander Grand Piano](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), filtered and mixed
   - violins, cellos, horns, trombones and drums: [VSCO 2 Community Edition](https://vis.versilstudios.com/vsco-community.html) by Versilian Studios, CC0
-  - choir, harp, celesta, woodwinds, basses and organ: MuseScore General, MIT License, © S. Christian Collins, Frank Wen, Michael Cowgill and others
+  - choir, harp, celesta, timpani, woodwinds, basses and organ: MuseScore General, MIT License, © S. Christian Collins, Frank Wen, Michael Cowgill and others
+- The sound effects were made for this game, in part with drums, harp, celesta and brass from the same two collections
 - [Jost](https://github.com/indestructible-type/Jost) typeface, SIL Open Font License 1.1 (`assets/fonts/OFL.txt`)

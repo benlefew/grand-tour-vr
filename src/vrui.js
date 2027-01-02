@@ -31,7 +31,7 @@ export function createVRUI(app, deck) {
   const glass = (g, p, r = 34) => box(g, 3, 3, p.w - 6, p.h - 6, r, GLASS, FAINT, 2);
 
   function drawInfo() {
-    const d = app.dest; if (d.pairs) wing(info, -1); else aim(info, d.landing ? 62 : -54, 1.95, 1.50); // after a landing your ship stands on the left, so the facts hang on the right
+    const d = app.dest; if (d.pairs) wing(info, -1); else aim(info, !d.landing ? -54 : d.scene.ship[0] > 0 ? -62 : 62, 1.95, 1.50); // after a landing the facts hang on the side where your ship is not
     info.draw((g, p) => {
       glass(g, p); let y = 98;
       text(g, d.name, 48, y, fitFont(g, d.name, d.name.length > 15 ? 58 : 70, p.w - 96, 500)); y += 54; text(g, d.kind, 48, y, fitFont(g, d.kind, 36, p.w - 96), d.color); y += 34;
@@ -117,6 +117,7 @@ export function createVRUI(app, deck) {
     up: (g) => { g.beginPath(); g.moveTo(-15, 0); g.lineTo(0, -18); g.lineTo(15, 0); g.closePath(); g.fill(); g.fillRect(-4, -2, 8, 22); },
     ship: (g) => { g.beginPath(); g.moveTo(0, -25); g.quadraticCurveTo(12, -10, 11, 8); g.lineTo(24, 20); g.lineTo(9, 17); g.lineTo(0, 23); g.lineTo(-9, 17); g.lineTo(-24, 20); g.lineTo(-11, 8); g.quadraticCurveTo(-12, -10, 0, -25); g.fill(); },
     sizes: (g) => { g.beginPath(); g.arc(-7, -2, 19, 0, 7); g.fill(); g.beginPath(); g.arc(20, 13, 6, 0, 7); g.fill(); },
+    star: (g) => { g.beginPath(); for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5 - Math.PI / 2, r = i % 2 ? 11 : 25; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); g.fill(); },
     lock: (g) => lock(g, 0, -3, 1.05, INK),
     tidy: (g) => { g.lineWidth = 6; g.strokeStyle = g.fillStyle; g.lineCap = 'round'; g.beginPath(); g.arc(1, 2, 16, -2.5, 2.1); g.stroke(); g.beginPath(); g.moveTo(-23, -8); g.lineTo(-3, -11); g.lineTo(-14, -24); g.closePath(); g.fill(); },
     map: (g) => { for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { g.beginPath(); g.roundRect(x * 13 - 10, y * 13 - 10, 20, 20, 5); g.fill(); } },
@@ -131,7 +132,7 @@ export function createVRUI(app, deck) {
     const v = voiceState(), c = app.dest?.color ?? INK;
     const move = !app.inside, next = move && app.dest?.trips?.length ? progress.next(app.dest) : null, turn = app.landed ? [['up', app.dest.landing ? 'Orbit' : 'Back', () => app.land(), true]] : next ? [['down', next.short, () => app.land(next), true]] : [];
     const keys = [['map', 'Star map', () => app.toggleMap(), app.mapOpen], ...(move ? [['prev', 'Previous', () => app.step(-1)]] : []), [v === 'playing' ? 'pause' : 'play', v === 'playing' ? 'Pause' : v === 'paused' ? 'Resume' : 'Replay', () => app.playPause()],
-      ...(move ? [['next', 'Next', () => app.step(1)], ...turn] : []), ...(app.aboard ? [[ROOM.locked ? 'lock' : 'sizes', 'Size room', () => app.sizes()]] : [['ship', 'Ship', () => app.board()]]), ...(app.dest?.pairs ? [['tidy', 'Put back', () => app.built?.things.tidy(), app.built?.things?.away]] : []), ['captions', 'Captions', () => app.toggleCaptions(), progress.captions], ['music', 'Music', () => app.toggleMusic(), progress.music]];
+      ...(move ? [['next', 'Next', () => app.step(1)], ...turn] : []), ...(app.aboard ? [[ROOM.locked ? 'lock' : 'sizes', 'Size room', () => app.sizes()], ...(app.dest.trips?.length ? [['star', app.dest.trips[0].short, () => app.land()]] : [])] : app.landed && !app.base ? [] : [['ship', 'Ship', () => app.board()]]), ...(app.dest?.pairs ? [['tidy', 'Put back', () => app.built?.things.tidy(), app.built?.things?.away]] : []), ['captions', 'Captions', () => app.toggleCaptions(), progress.captions], ['music', 'Music', () => app.toggleMusic(), progress.music]];
     bar.draw((g, p) => {
       const w = p.w / 8, x0 = (p.w - w * keys.length) / 2;
       keys.forEach(([icon, label, act, on], i) => {
@@ -147,11 +148,11 @@ export function createVRUI(app, deck) {
     /** Redraw whatever changed. Cheap to call often. */
     refresh(force) {
       if (!app.dest) return;
-      const now = { info: app.dest.id, finds: [app.dest.id, app.active, app.scanning, progress.found, progress.pairs].join(), cap: [app.line, app.hint, progress.captions, app.mapOpen, app.busy].join('|'), map: [app.dest.id, progress.found, Object.keys(thumbs).length, app.mapOpen, app.asked].join(), pill: app.dest.id, bar: [app.dest.id, app.built?.things?.away, voiceState(), app.mapOpen, progress.captions, progress.music].join() };
+      const now = { info: app.dest.id, finds: [app.dest.id, app.active, app.scanning, progress.found, progress.pairs].join(), cap: [app.line, app.hint, progress.captions, app.mapOpen, app.busy].join('|'), map: [app.dest.id, progress.found, Object.keys(thumbs).length, app.mapOpen, app.asked].join(), pill: app.dest.id, bar: [app.dest.id, app.dest.trips?.length, app.built?.things?.away, voiceState(), app.mapOpen, progress.captions, progress.music].join() };
       if (force || now.info !== key.info) drawInfo(); if (force || now.finds !== key.finds) drawFinds(); if (force || now.cap !== key.cap) drawCaption(); if (force || now.pill !== key.pill) drawPills();
       if (app.mapOpen && (force || now.map !== key.map)) drawMap(); if (force || now.bar !== key.bar) drawBar();
       const m = app.mapOpen ? now.map : key.map; key = now; key.map = m;
-      const side = !app.mapOpen && !app.busy && !app.aboard; info.show(side); finds.show(side && !app.landed); pills.forEach((p, i) => p.show(side && i < offers().length)); map.show(app.mapOpen);
+      const side = !app.mapOpen && !app.busy && !app.aboard; info.show(side && app.dest.stats.length > 0); finds.show(side && !app.landed); pills.forEach((p, i) => p.show(side && i < offers().length)); map.show(app.mapOpen);
     },
     /** Aboard the ship, captions sit below the hologram instead of across it. */
     settle() {

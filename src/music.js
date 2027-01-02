@@ -1,8 +1,8 @@
-// The music: six recorded pieces, one for each kind of place. tools/music writes them,
+// The music: six recorded pieces, one for each kind of place, and the finale. tools/music writes them,
 // with assets/music/pieces.json, which says where each piece ends and where its parts begin.
 // A recording goes on for some seconds after the end, while the hall rings out.
 
-export const KINDS = ['ship', 'planets', 'neighbors', 'stars', 'holes', 'deep'];
+export const KINDS = ['ship', 'planets', 'neighbors', 'stars', 'holes', 'deep', 'finale'];
 
 /** Where to take up a piece again that was left at `at`: where its next part begins, or from the top. */
 export const resume = (piece, at) => piece.parts.find((p) => p > at) ?? 0;

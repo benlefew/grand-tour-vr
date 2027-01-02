@@ -11,6 +11,7 @@
 import { LANDINGS, TRIPS } from './landings.js';
 import { LOCKED } from './edition.js';
 import { ROOM } from './sizes.js';
+import { FINALE } from './finale.js';
 
 export const GROUPS = [
   { id: 'planets', title: 'Planets' },
@@ -158,7 +159,7 @@ export const DESTINATIONS = [
       "Its color is rust. Iron in the dust has reacted with oxygen, and winds have spread that dust across the whole world.",
       "Mars is about half as wide as Earth, and its air is less than one percent as thick, far too thin to breathe.",
       "But it was not always like this. Dry riverbeds, deltas and lake beds show that billions of years ago, water flowed here.",
-      "Mars has the tallest volcano and one of the largest canyons in the solar system, and both are in view from your deck.",
+      "Mars has the tallest volcano and one of the largest canyons in the solar system, and you can see both from here.",
       "So far, every resident of Mars has been a robot. It may be the first other planet that humans walk on."
     ],
     "scans": [
@@ -852,7 +853,7 @@ export const SHIP = {
  */
 for (const d of DESTINATIONS) d.trips = [];
 const add = (key, id, t, type) => { const d = DESTINATIONS.find((x) => x.id === (t.of ?? key)); d.trips.push({ group: d.group, color: d.color, back: 'Back to orbit', ...t, key, id, base: d, scans: [], landing: type === 'surface', scene: { type, ...t.scene } }); };
-for (const [key, l] of Object.entries(LANDINGS)) add(key, `${key}-land`, { short: l.scene.drift ? 'Dive' : 'Land', ...l }, 'surface');
+for (const [key, l] of Object.entries(LANDINGS)) add(key, `${key}-land`, { short: l.scene.air ? 'Dive' : 'Land', ...l }, 'surface');
 for (const [key, t] of Object.entries(TRIPS)) add(key, key, t, t.scene.type);
 
 /** Everything on the star map, in order: the places you can visit, and in the demo the locked ones too. */
@@ -860,9 +861,10 @@ export const PLACES = [...DESTINATIONS];
 for (const l of LOCKED) PLACES.splice(l.at, 0, { ...l, locked: true, stats: [], scans: [], trips: [] });
 
 export const ALL_TRIPS = DESTINATIONS.flatMap((d) => d.trips);
-export const BY_ID = Object.fromEntries([...DESTINATIONS, SHIP, ...(ROOM.locked ? [] : [ROOM]), ...ALL_TRIPS].map((d) => [d.id, d]));
+if (FINALE) FINALE.base = SHIP;
+export const BY_ID = Object.fromEntries([...DESTINATIONS, SHIP, ...(ROOM.locked ? [] : [ROOM]), ...(FINALE ? [FINALE] : []), ...ALL_TRIPS].map((d) => [d.id, d]));
 export const TOTAL_SCANS = DESTINATIONS.reduce((n, d) => n + d.scans.length, 0);
 export const TOTAL_LANDINGS = ALL_TRIPS.filter((t) => t.landing).length;
 
-/** Every narration clip as [file name, lines]. */
-export const CLIPS = [['ship', SHIP.say], ['ship-again', SHIP.again], ...(ROOM.locked ? [] : [['sizes', ROOM.say], ['sizes-again', ROOM.again], ...ROOM.pairs.map((p) => [`sizes-${p.id}`, p.text])]), ...DESTINATIONS.flatMap((d) => [[d.id, d.say], ...d.scans.map((s) => [`${d.id}-${s.id}`, s.text]), ...d.trips.flatMap((t) => [[t.id, t.say], ...(t.end ? [[`${t.id}-end`, t.end]] : [])])])];
+/** Every narration clip as [file name, lines], and sometimes the seconds of quiet after each line. */
+export const CLIPS = [['ship', SHIP.say], ['ship-again', SHIP.again], ...(ROOM.locked ? [] : [['sizes', ROOM.say], ['sizes-again', ROOM.again], ...ROOM.pairs.map((p) => [`sizes-${p.id}`, p.text])]), ...(FINALE ? [['finale', FINALE.say, FINALE.rests], ['finale-end', FINALE.end]] : []), ...DESTINATIONS.flatMap((d) => [[d.id, d.say], ...d.scans.map((s) => [`${d.id}-${s.id}`, s.text]), ...d.trips.flatMap((t) => [[t.id, t.say], ...(t.end ? [[`${t.id}-end`, t.end]] : [])])])];
